@@ -39,6 +39,13 @@ discovery mean no manual network setup is needed on Windows, macOS, or Linux.
 See [the imager README](synapse_imager/README.md#direct-usb--ethernet-connection-usb-gadget-mode)
 for details.
 
+## Linux images
+
+The [Linux image builder](image_builder/README.md) creates Synapse images from
+the latest supported Armbian Debian CLI minimal releases for Raspberry Pi 4/5,
+Radxa Dragon Q6A, Orange Pi 5 and Orange Pi 5 Plus. The **Synapse Linux images**
+GitHub Actions workflow builds selected boards on demand.
+
 ## License
 
 This project is licensed under the [GNU V3 License](LICENSE).
