@@ -30,7 +30,7 @@ jobs:
             label: macos
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Install Linux dependencies (Tauri)
         if: matrix.os == 'ubuntu-latest'
@@ -52,20 +52,18 @@ jobs:
         with:
           workspaces: synapse_manager/src-tauri
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: synapse_manager/package-lock.json
+          bun-version: "1.4.4"
 
       - name: Install frontend deps
         working-directory: synapse_manager
-        run: npm ci
+        run: bun install --frozen-lockfile
 
       - name: Build Tauri app
         working-directory: synapse_manager
-        run: npm run tauri build
+        run: bun run tauri build
 
       - name: Rename artifacts (Linux/macOS)
         if: runner.os != 'Windows'
@@ -92,7 +90,7 @@ jobs:
           }
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: synapse-${{ matrix.label }}
           path: out/*
@@ -104,12 +102,12 @@ jobs:
 
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/**/*
         env:

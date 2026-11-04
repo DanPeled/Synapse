@@ -8,9 +8,9 @@ on:
       - "synapse_core/**"
       - "synapse_net/**"
       - "synapse_installer/**"
-      - "synapse_imager/**"
-      - "synapse_sim/**"
+      - "image_builder/**"
       - "scripts/**"
+      - "synapse_sim/**"
       - "setup.py"
       - "MANIFEST.in"
       - "pyproject.toml"
@@ -21,22 +21,19 @@ on:
       - "synapse_core/**"
       - "synapse_net/**"
       - "synapse_installer/**"
-      - "synapse_imager/**"
-      - "synapse_sim/**"
+      - "image_builder/**"
       - "scripts/**"
+      - "synapse_sim/**"
       - "setup.py"
       - "MANIFEST.in"
       - "pyproject.toml"
       - "versions.properties"
       - ".github/workflows/synapse_ci.yml"
 
-env:
-  # npm's default retry budget is too small for flaky CI networks. These make
-  # transient ECONNRESET/ETIMEDOUT failures recover instead of failing the job.
-  NPM_CONFIG_FETCH_RETRIES: "5"
-  NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "20000"
-  NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "120000"
-  NPM_CONFIG_FETCH_RETRY_FACTOR: "2"
+# Stop obsolete validation runs when a newer commit arrives.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # x86 builds (matrix)
@@ -47,50 +44,58 @@ jobs:
         python: [3.11, 3.12, 3.13]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v4
+      - name: Prepare audited TLS trust
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+
+      - uses: actions/setup-python@v6
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
+          check-latest: true
           python-version: ${{ matrix.python }}
           cache: pip
 
-      - uses: actions/setup-node@v3
-        with:
-          node-version: "20.9.0"
+      - name: Update and audit Python TLS tooling
+        working-directory: ${{ github.workspace }}
+        run: |
+          python image_builder/payload/tls_policy.py bootstrap
+          python image_builder/payload/tls_policy.py audit
 
-      - name: Cache npm + Next.js
-        uses: actions/cache@v3
+      - uses: oven-sh/setup-bun@v2
+        env:
+          NODE_OPTIONS: --use-openssl-ca
+        with:
+          bun-version: "1.4.4"
+
+      - name: Verify Bun certificate distrust
+        working-directory: ${{ github.workspace }}
+        run: bun image_builder/check_runtime.ts
+
+      - name: Cache Bun + Next.js
+        uses: actions/cache@v5
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
           path: |
-            ~/.npm
+            ~/.bun/install/cache
             synapse_ui/node_modules
             synapse_ui/.next/cache
             synapse_sim/node_modules
-          key: ${{ runner.os }}-node-20-${{ hashFiles('synapse_ui/package-lock.json', 'synapse_sim/package-lock.json') }}
+          key: ${{ runner.os }}-bun-1.4.4-${{ hashFiles('synapse_ui/bun.lock', 'synapse_sim/bun.lock') }}
           restore-keys: |
-            ${{ runner.os }}-node-20-
+            ${{ runner.os }}-bun-1.4.4-
 
-      - name: Install UI Node.js dependencies
+      - name: Install Bun dependencies
         working-directory: synapse_ui
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            npm ci && exit 0
-            echo "::warning::npm ci failed (attempt ${attempt}/3); retrying in $((attempt * 10))s"
-            sleep $((attempt * 10))
-          done
-          exit 1
+        run: bun install --frozen-lockfile
 
-      - name: Install simulator Node.js dependencies
+      - name: Install simulator Bun dependencies
         working-directory: synapse_sim
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            npm ci && exit 0
-            echo "::warning::npm ci failed (attempt ${attempt}/3); retrying in $((attempt * 10))s"
-            sleep $((attempt * 10))
-          done
-          exit 1
+        run: bun install --frozen-lockfile
 
       - name: Install Python dependencies
         run: |
@@ -167,45 +172,42 @@ jobs:
     runs-on: ubuntu-22.04
     container: ${{ matrix.container }}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v3
+      - name: Prepare audited TLS trust
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+
+      - uses: oven-sh/setup-bun@v2
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
-          node-version: "20.9.0"
+          bun-version: "1.4.4"
 
-      - name: Cache npm + Next.js
-        uses: actions/cache@v3
+      - name: Verify Bun certificate distrust
+        working-directory: ${{ github.workspace }}
+        run: bun image_builder/check_runtime.ts
+
+      - name: Cache Bun + Next.js
+        uses: actions/cache@v5
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
           path: |
-            ~/.npm
+            ~/.bun/install/cache
             synapse_ui/node_modules
             synapse_ui/.next/cache
             synapse_sim/node_modules
-          key: ubuntu-node-20-${{ hashFiles('synapse_ui/package-lock.json', 'synapse_sim/package-lock.json') }}
+          key: ubuntu-bun-1.4.4-${{ hashFiles('synapse_ui/bun.lock', 'synapse_sim/bun.lock') }}
           restore-keys: |
-            ubuntu-node-20-
+            ubuntu-bun-1.4.4-
 
-      - name: Install UI Node.js dependencies
+      - run: bun install --frozen-lockfile
         working-directory: synapse_ui
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            npm ci && exit 0
-            echo "::warning::npm ci failed (attempt ${attempt}/3); retrying in $((attempt * 10))s"
-            sleep $((attempt * 10))
-          done
-          exit 1
 
-      - name: Install simulator Node.js dependencies
+      - run: bun install --frozen-lockfile
         working-directory: synapse_sim
-        shell: bash
-        run: |
-          for attempt in 1 2 3; do
-            npm ci && exit 0
-            echo "::warning::npm ci failed (attempt ${attempt}/3); retrying in $((attempt * 10))s"
-            sleep $((attempt * 10))
-          done
-          exit 1
 
       - name: Create Python venv
         shell: bash
@@ -213,7 +215,8 @@ jobs:
           PYTHON_CMD=$(command -v python3 || command -v python)
           $PYTHON_CMD -m venv .venv
           source .venv/bin/activate
-          python -m pip install --upgrade pip
+          python image_builder/payload/tls_policy.py bootstrap
+          python image_builder/payload/tls_policy.py audit
           python --version
 
       - name: Install dependencies in venv
@@ -266,11 +269,25 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v4
+      - uses: actions/checkout@v6
+      - name: Prepare audited TLS trust
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+
+      - uses: actions/setup-python@v6
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
+          check-latest: true
           cache: pip
           python-version: "3.12"
+      - name: Update and audit Python TLS tooling
+        working-directory: ${{ github.workspace }}
+        run: |
+          python image_builder/payload/tls_policy.py bootstrap
+          python image_builder/payload/tls_policy.py audit
+
       - run: pip install ".[dev]"
       - run: ruff check .
       - run: isort --check-only --diff .
@@ -279,11 +296,25 @@ jobs:
   type-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v4
+      - uses: actions/checkout@v6
+      - name: Prepare audited TLS trust
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+
+      - uses: actions/setup-python@v6
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
+          check-latest: true
           cache: pip
           python-version: "3.12"
+
+      - name: Update and audit Python TLS tooling
+        working-directory: ${{ github.workspace }}
+        run: |
+          python image_builder/payload/tls_policy.py bootstrap
+          python image_builder/payload/tls_policy.py audit
 
       - run: |
           pip install ".[dev]"
@@ -294,35 +325,36 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v4
+      - uses: actions/checkout@v6
+      - name: Prepare audited TLS trust
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+
+      - uses: actions/setup-python@v6
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
+          check-latest: true
           python-version: "3.12"
-      # - uses: actions/setup-node@v3
-      #   with:
-      #     node-version: "20.9.0"
-      #
-      # - name: Cache npm + Next.js
-      #   uses: actions/cache@v3
-      #   with:
-      #     path: |
-      #       ~/.npm
-      #       synapse_ui/node_modules
-      #       synapse_ui/.next/cache
-      #     key: ubuntu-node-20-${{ hashFiles('synapse_ui/package-lock.json') }}
-      #     restore-keys: |
-      #       ubuntu-node-20-
-      #
-      # - run: npm ci
-      #   working-directory: synapse_ui
+      - name: Update and audit Python TLS tooling
+        working-directory: ${{ github.workspace }}
+        run: |
+          python image_builder/payload/tls_policy.py bootstrap
+          python image_builder/payload/tls_policy.py audit
 
       - run: |
           # make install
           pip install ".[dev]"
       - run: pip install pytest
 
+      - name: Install current official stable Chrome
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: python -m image_builder.setup_browser --output "$RUNNER_TEMP/synapse-chrome" --github-env
+
       - name: Check Chrome
-        run: google-chrome --version
+        run: '"$SYNAPSE_CHROME" --version'
 
       - name: Run tests
         env:
