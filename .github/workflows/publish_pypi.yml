@@ -1,7 +1,10 @@
 name: Publish Synapse to PyPI
 
 on:
-  workflow_dispatch: {} 
+  push:
+    tags:
+      - "v*" # Trigger on tags like v1.0.0
+  workflow_dispatch: {}
 
 env:
   # npm's default retry budget is too small for flaky CI networks. These make
