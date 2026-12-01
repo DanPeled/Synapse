@@ -64,9 +64,30 @@ class CsCoreCamera(SynapseCamera):
     def enumerateVideoModes(self) -> List[VideoMode]:
         # Enumerating video modes talks to the camera, so only do it once. The
         # camera handle and settings API both ask for these on every bind.
-        if self._videoModes is None:
-            self._videoModes = list(self.camera.enumerateVideoModes() or [])
-        return self._videoModes
+        if self._videoModes is not None:
+            return self._videoModes
+
+        modes = list(self.camera.enumerateVideoModes() or [])
+        if not modes:
+            # Some backends (for example AVFoundation on macOS for built-in
+            # cameras) may report no enumerated modes before the camera is ready,
+            # or may expose only a usable active mode. Fall back to the current
+            # mode so downstream selection and capability reporting have a valid
+            # option, but do not cache an empty result so discovery can retry.
+            try:
+                currentMode = self.camera.getVideoMode()
+            except Exception:
+                currentMode = None
+            if (
+                currentMode is not None
+                and currentMode.width > 0
+                and currentMode.height > 0
+            ):
+                modes = [currentMode]
+
+        if modes:
+            self._videoModes = modes
+        return modes
 
     def getPropertyMeta(self) -> PropertyMetaDict:
         return self.propertyMeta
