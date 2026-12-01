@@ -34,6 +34,24 @@ def makeConfig(name: str = "cam0") -> CameraConfig:
     )
 
 
+def test_parse_stream_url_removes_duplicate_local_suffix():
+    assert (
+        CameraHandler._parseStreamUrl(
+            ["mjpg:http://camera.local.local:1181/?action=stream"]
+        )
+        == "http://camera.local:1181/?action=stream"
+    )
+
+
+def test_parse_stream_url_keeps_normal_hosts():
+    assert (
+        CameraHandler._parseStreamUrl(
+            ["mjpg:http://camera.local:1181/?action=stream"]
+        )
+        == "http://camera.local:1181/?action=stream"
+    )
+
+
 def test_get_camera_table_follows_rename():
     handler = CameraHandler()
     handle = makeHandle("old")

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain
 from typing import Any, Callable, Dict, Final, List, Optional, Tuple, Type, Union
+from urllib.parse import urlsplit, urlunsplit
 
 import cscore as cs
 import cv2
@@ -820,6 +821,32 @@ class CameraHandler:
         )
 
     @staticmethod
+    def _normalizeStreamUrl(url: str) -> str:
+        """Remove a duplicated mDNS suffix added by some camera backends.
+
+        CSCore builds stream URLs from the OS hostname. On macOS the hostname
+        already ends in ``.local``, so the generated URL ends in ``.local.local``
+        and does not resolve.
+        """
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if not host.endswith(".local.local"):
+            return url
+
+        while host.endswith(".local.local"):
+            host = host[: -len(".local")]
+
+        try:
+            port = parts.port
+        except ValueError:
+            return url
+
+        netloc = f"{host}:{port}" if port is not None else host
+        return urlunsplit(
+            (parts.scheme, netloc, parts.path, parts.query, parts.fragment)
+        )
+
+    @staticmethod
     def _parseStreamUrl(streams: Any) -> str:
         """Extract a usable stream URL from a NetworkTables value.
 
@@ -840,7 +867,7 @@ class CameraHandler:
                 continue
             url = candidate.replace("mjpg:", "", 1)
             if url.startswith(("http://", "https://")):
-                return url
+                return CameraHandler._normalizeStreamUrl(url)
         return ""
 
     def _getStreamsEntry(self, cameraIndex: CameraID) -> NetworkTableEntry:
