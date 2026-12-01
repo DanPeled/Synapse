@@ -86,9 +86,7 @@ def test_cscore_camera_caches_video_modes() -> None:
 def test_cscore_camera_uses_bgr_on_macos_for_mjpeg_requests() -> None:
     camera = CsCoreCamera()
     camera.camera = MagicMock()
-    camera.camera.getVideoMode.return_value = VideoMode(
-        PixelFormat.UNKNOWN, 0, 0, 0
-    )
+    camera.camera.getVideoMode.return_value = VideoMode(PixelFormat.UNKNOWN, 0, 0, 0)
 
     with patch("synapse.core.camera.cscore_camera.sys.platform", "darwin"):
         camera.setVideoMode(VideoMode(MJPEG, 640, 480, 30))
@@ -110,7 +108,10 @@ def test_cscore_camera_keeps_requested_pixel_format_off_macos() -> None:
 def test_cscore_camera_does_not_cache_empty_video_modes() -> None:
     camera = CsCoreCamera()
     camera.camera = MagicMock()
-    camera.camera.enumerateVideoModes.side_effect = [[], [VideoMode(MJPEG, 640, 480, 30)]]
+    camera.camera.enumerateVideoModes.side_effect = [
+        [],
+        [VideoMode(MJPEG, 640, 480, 30)],
+    ]
     camera.camera.getVideoMode.return_value = VideoMode(PixelFormat.UNKNOWN, 0, 0, 0)
 
     assert camera.enumerateVideoModes() == []
