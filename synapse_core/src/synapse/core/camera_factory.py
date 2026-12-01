@@ -3,12 +3,14 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import sys
 from dataclasses import dataclass
 from enum import Enum
 from math import isfinite
 from typing import Any, Dict, List, Optional, Tuple, Type, Union
 
 import wpimath as geometry
+from cscore import UsbCameraInfo
 from ntcore import NetworkTable, NetworkTableEntry, NetworkTableInstance
 from synapse_net.generated.messages.v1 import CalibrationDataProto
 from synapse_net.nt_client import NtClient
@@ -352,6 +354,21 @@ def getCameraTableName(handle: CameraHandle) -> str:
 class CameraFactory:
     kCameraServer: Type[SynapseCamera] = CsCoreCamera
     kDefault: Type[SynapseCamera] = kCameraServer
+
+    @staticmethod
+    def resolvePath(info: UsbCameraInfo) -> Union[str, int]:
+        """Return the most stable native identifier for a USB camera.
+
+        On macOS the cscore AVFoundation backend exposes a persistent UUID
+        path; numeric device numbers are only an enumeration order and can
+        change when cameras are added or removed. Other platforms keep using
+        the numeric device id they have always used.
+        """
+        if sys.platform == "darwin":
+            path = str(getattr(info, "path", "") or "")
+            if path:
+                return path
+        return info.dev
 
     @classmethod
     def create(

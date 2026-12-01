@@ -623,7 +623,13 @@ class CameraHandler:
                     cameraConfig.id, None
                 )
                 if info is not None:
-                    if not (self.addCamera(cameraIndex, cameraConfig, info.dev)):
+                    if not (
+                        self.addCamera(
+                            cameraIndex,
+                            cameraConfig,
+                            CameraFactory.resolvePath(info),
+                        )
+                    ):
                         continue
                     else:
                         self.cameraUIDs.append(cameraConfig.id)
@@ -737,7 +743,13 @@ class CameraHandler:
             )
             GlobalSettings.setCameraConfig(cameraIndex, cameraConfig)
             self.cameraConfigBindings = GlobalSettings.getCameraConfigMap()
-            if not (self.addCamera(cameraIndex, cameraConfig, info.dev)):
+            if not (
+                self.addCamera(
+                    cameraIndex,
+                    cameraConfig,
+                    CameraFactory.resolvePath(info),
+                )
+            ):
                 continue
             self.cameraUIDs.append(cameraConfig.id)
 
