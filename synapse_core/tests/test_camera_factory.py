@@ -4,10 +4,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from cscore import VideoMode
 from synapse.core.camera.cscore_camera import CsCoreCamera
+from synapse.core.camera_factory import CameraFactory
 
 
 class TestCsCoreCamera(unittest.TestCase):
@@ -62,6 +64,24 @@ class TestCsCoreCamera(unittest.TestCase):
         cam.camera = MagicMock()
         cam.camera.getVideoMode.return_value.fps = 30
         self.assertEqual(cam.getMaxFPS(), 30)
+
+
+class TestCameraFactory(unittest.TestCase):
+    def test_resolve_path_uses_macos_uuid(self):
+        info = SimpleNamespace(dev=0, path="camera-uuid")
+
+        with patch("synapse.core.camera_factory.sys.platform", "darwin"):
+            path = CameraFactory.resolvePath(info)
+
+        self.assertEqual(path, "camera-uuid")
+
+    def test_resolve_path_uses_device_id_elsewhere(self):
+        info = SimpleNamespace(dev=2, path="/dev/video2")
+
+        with patch("synapse.core.camera_factory.sys.platform", "linux"):
+            path = CameraFactory.resolvePath(info)
+
+        self.assertEqual(path, 2)
 
 
 if __name__ == "__main__":

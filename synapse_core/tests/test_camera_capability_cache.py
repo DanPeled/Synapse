@@ -83,6 +83,99 @@ def test_cscore_camera_caches_video_modes() -> None:
     camera.camera.enumerateVideoModes.assert_called_once_with()
 
 
+def test_cscore_camera_uses_bgr_on_macos_for_mjpeg_requests() -> None:
+    camera = CsCoreCamera()
+    camera.camera = MagicMock()
+    camera.camera.getVideoMode.return_value = VideoMode(
+        PixelFormat.UNKNOWN, 0, 0, 0
+    )
+
+    with patch("synapse.core.camera.cscore_camera.sys.platform", "darwin"):
+        camera.setVideoMode(VideoMode(MJPEG, 640, 480, 30))
+
+    assert camera.camera.setVideoMode.call_args.kwargs["pixelFormat"] == PixelFormat.BGR
+
+
+def test_cscore_camera_keeps_requested_pixel_format_off_macos() -> None:
+    camera = CsCoreCamera()
+    camera.camera = MagicMock()
+    camera.camera.getVideoMode.return_value = VideoMode(PixelFormat.BGR, 1920, 1080, 30)
+
+    with patch("synapse.core.camera.cscore_camera.sys.platform", "linux"):
+        camera.setVideoMode(VideoMode(MJPEG, 640, 480, 30))
+
+    assert camera.camera.setVideoMode.call_args.kwargs["pixelFormat"] == MJPEG
+
+
+def test_cscore_camera_does_not_cache_empty_video_modes() -> None:
+    camera = CsCoreCamera()
+    camera.camera = MagicMock()
+    camera.camera.enumerateVideoModes.side_effect = [[], [VideoMode(MJPEG, 640, 480, 30)]]
+    camera.camera.getVideoMode.return_value = VideoMode(PixelFormat.UNKNOWN, 0, 0, 0)
+
+    assert camera.enumerateVideoModes() == []
+    modes = camera.enumerateVideoModes()
+
+    assert len(modes) == 1
+    assert (modes[0].width, modes[0].height) == (640, 480)
+    assert camera.camera.enumerateVideoModes.call_count == 2
+
+
+def test_camera_handle_attempts_requested_mode_without_enumerated_modes() -> None:
+    camera = FakeCamera()
+    camera.modes = []
+    camera.videoMode = VideoMode(MJPEG, 1920, 1080, 30)
+    handle = makeHandle(camera)
+
+    with patch("synapse.core.camera.camera_handle.time.sleep"):
+        handle.setVideoMode(VideoMode(MJPEG, 1280, 720, 30))
+
+    # An active mode alone must not block a requested resolution change.
+    assert camera.setVideoModeCalls == [VideoMode(MJPEG, 1280, 720, 30)]
+    assert handle._bufferPool[0].shape == (720, 1280, 3)
+
+
+def test_camera_handle_attempts_requested_mode_when_backend_reports_none() -> None:
+    camera = FakeCamera()
+    camera.modes = []
+    camera.videoMode = VideoMode(PixelFormat.UNKNOWN, 0, 0, 0)
+    handle = makeHandle(camera)
+
+    with patch("synapse.core.camera.camera_handle.time.sleep"):
+        handle.setVideoMode(VideoMode(MJPEG, 640, 480, 30))
+
+    assert camera.setVideoModeCalls == [VideoMode(MJPEG, 640, 480, 30)]
+    assert handle._bufferPool[0].shape == (480, 640, 3)
+
+
+def test_camera_handle_uses_default_fps_when_backend_reports_zero() -> None:
+    camera = FakeCamera()
+    camera.modes = []
+    camera.videoMode = VideoMode(PixelFormat.UNKNOWN, 0, 0, 0)
+    handle = makeHandle(camera)
+
+    with patch("synapse.core.camera.camera_handle.time.sleep"):
+        handle.setVideoMode(VideoMode(MJPEG, 640, 480, 0))
+
+    assert camera.setVideoModeCalls == [
+        VideoMode(MJPEG, 640, 480, CameraHandle.DEFAULT_VIDEO_MODE_FPS)
+    ]
+
+
+def test_resolution_property_uses_default_fps_when_none_is_reported() -> None:
+    camera = FakeCamera()
+    camera.modes = []
+    camera.videoMode = VideoMode(PixelFormat.UNKNOWN, 0, 0, 0)
+    handle = makeHandle(camera)
+
+    with patch("synapse.core.camera.camera_handle.time.sleep"):
+        handle.setProperty("resolution", "320x240")
+
+    assert camera.setVideoModeCalls == [
+        VideoMode(MJPEG, 320, 240, CameraHandle.DEFAULT_VIDEO_MODE_FPS)
+    ]
+
+
 def test_camera_handle_caches_capabilities_across_binds() -> None:
     camera = CsCoreCamera()
     camera.camera = MagicMock()
