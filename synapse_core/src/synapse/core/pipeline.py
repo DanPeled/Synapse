@@ -118,6 +118,14 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         # creation, close and use serialized without blocking message encoding.
         self._ntLock = threading.RLock()
 
+        # Per-frame result metadata. The runtime updates these before each
+        # processFrame() call so setResults() can wrap every published result in
+        # a sequence/timestamp envelope, and publish every frame even when the
+        # pipeline reports no detections.
+        self._frameSequence: int = 0
+        self._frameTimestamp: float = 0.0
+        self._resultPublishedThisFrame: bool = False
+
     def bind(self, cameraIndex: CameraID, camera: SynapseCamera):
         self.invalidateCachedEntries()
         self.cameraIndex = cameraIndex
@@ -127,6 +135,23 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
     @abstractmethod
     def processFrame(self, img, timestamp: float) -> PipelineProcessFrameResult:
         pass
+
+    def _beginFrame(self, timestamp: float, sequence: int) -> None:
+        """Reset per-frame result state before ``processFrame`` runs.
+
+        The runtime calls this for every frame. Pipelines may call
+        ``setResults(None)`` to explicitly publish an empty result, but if they
+        publish nothing at all the runtime will emit an empty-frame envelope so
+        consumers can distinguish "no detections" from "no new data".
+        """
+        self._frameTimestamp = timestamp
+        self._frameSequence = sequence
+        self._resultPublishedThisFrame = False
+
+    def _finalizeFrameResult(self) -> None:
+        """Publish an empty envelope if the pipeline produced no result."""
+        if not self._resultPublishedThisFrame:
+            self._publishResultEnvelope(None)
 
     def close(self) -> None:
         """Release resources owned by this pipeline.
@@ -263,18 +288,34 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
             except Exception:
                 pass
 
-    def setResults(self, value: TResultType | None) -> None:
-        """Publish the newest result immediately.
+    def _publishResultEnvelope(self, value: Any) -> None:
+        """Publish one frame result envelope to NT and the UI websocket.
 
-        NetworkTables already keeps only the latest value per topic, so every
-        completed result is handed to it as soon as it is available. Adding an
-        application-level interval here would only delay fresh vision data.
+        Every processed frame produces an envelope, including frames with zero
+        detections. The envelope carries capture timestamp and sequence number so
+        clients can queue unread results and reject stale measurements.
         """
+        envelope = {
+            "sequence": int(self._frameSequence),
+            "timestamp": float(self._frameTimestamp),
+            "data": value,
+        }
+        self._resultPublishedThisFrame = True
         self.setDataValue(
             ResultsTopicKey,
-            serializePipelineResult(value) if value is not None else bytes(),
+            serializePipelineResult(envelope),
             isMsgpack=True,
         )
+
+    def setResults(self, value: TResultType | None) -> None:
+        """Publish the current frame's result immediately.
+
+        Results are wrapped in a per-frame envelope containing capture timestamp,
+        sequence number, and the pipeline payload. NetworkTables keeps only the
+        latest value per topic, but SynapseLib reads it via a queued subscriber so
+        every frame can be consumed.
+        """
+        self._publishResultEnvelope(value)
 
     @overload
     def getSetting(self, setting: str) -> Optional[Any]: ...
