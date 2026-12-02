@@ -264,3 +264,74 @@ def test_parse_response_direct_ethernet_link_local_fallback():
     assert device is not None
     assert device.ip == "169.254.194.1"
     assert device.isDirectLink is True
+
+
+def test_discover_devices_skips_interfaces_that_fail_to_bind(monkeypatch):
+    # A stale interface address can make bind() raise OSError; discovery must
+    # skip that target (and close the half-made socket) and still use the
+    # remaining interfaces.
+    monkeypatch.setattr(
+        discover_mod,
+        "iterIPv4Interfaces",
+        lambda: [
+            ("bad0", "10.99.99.1", "255.255.255.0"),
+            ("usb0", "10.12.194.6", "255.255.255.240"),
+        ],
+    )
+    response = json.dumps(
+        {"ip": "10.12.194.1", "addresses": ["10.12.194.1"], "nickname": "robot"}
+    ).encode()
+
+    class Sock(FakeSocket):
+        def bind(self, address):
+            if address[0] == "10.99.99.1":
+                raise OSError(10049, "The specified address is not valid")
+            super().bind(address)
+
+    made = []
+
+    def factory(*a, **k):
+        sock = Sock([(response, ("10.12.194.1", 45454))])
+        made.append(sock)
+        return sock
+
+    monkeypatch.setattr(discover_mod.socket, "socket", factory)
+    counter = itertools.count(0, 0.1)
+    monkeypatch.setattr(discover_mod.time, "monotonic", lambda: next(counter))
+
+    devices = discoverDevices(timeout=2.0)
+
+    assert len(devices) == 1
+    assert devices[0].ip == "10.12.194.1"
+    sent = [target for sock in made for (_data, target) in sock.sent]
+    assert ("10.12.194.15", 45454) in sent
+    assert ("10.99.99.255", 45454) not in sent
+    bad = [sock for sock in made if sock.sent == [] and sock.closed]
+    assert bad, "the socket that failed to bind must be closed"
+
+
+def test_discover_devices_survives_connection_reset(monkeypatch):
+    # Windows raises ConnectionResetError (WSAECONNRESET, an OSError that is
+    # not socket.timeout) on a UDP socket after an ICMP port-unreachable;
+    # discovery must keep listening and still return the device.
+    _noDirectLinks(monkeypatch)
+    response = json.dumps({"ip": "10.0.0.5", "nickname": "robot"}).encode()
+
+    class ResetSocket(FakeSocket):
+        reset_done = False
+
+        def recvfrom(self, size):
+            if not self.reset_done:
+                self.reset_done = True
+                raise ConnectionResetError(10054, "An existing connection was forcibly closed")
+            return super().recvfrom(size)
+
+    fake = ResetSocket([(response, ("10.0.0.5", 45454))])
+    monkeypatch.setattr(discover_mod.socket, "socket", lambda *a, **k: fake)
+    counter = itertools.count(0, 0.1)
+    monkeypatch.setattr(discover_mod.time, "monotonic", lambda: next(counter))
+
+    devices = discoverDevices(timeout=2.0)
+
+    assert len(devices) == 1
+    assert devices[0].ip == "10.0.0.5"

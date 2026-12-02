@@ -140,16 +140,26 @@ def _broadcastTargets(port: int) -> List[Tuple[Optional[str], str, int]]:
     return targets
 
 
-def _makeSocket(bindAddress: Optional[str]) -> socket.socket:
+def _makeSocket(bindAddress: Optional[str]) -> Optional[socket.socket]:
+    """Create a broadcast UDP socket, optionally bound to a local address.
+
+    Returns None (closing the half-made socket) when creation, setsockopt or
+    bind fails — for example when an interface address went stale between
+    enumeration and bind — so one bad interface cannot abort discovery.
+    """
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    if bindAddress:
-        # Binding to the interface address forces the ping out that interface.
-        # This is what makes discovery work over a direct link (USB-C gadget or
-        # direct Ethernet) without a route.
-        sock.bind((bindAddress, 0))
-    sock.settimeout(0.2)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if bindAddress:
+            # Binding to the interface address forces the ping out that
+            # interface. This is what makes discovery work over a direct
+            # link (USB-C gadget or direct Ethernet) without a route.
+            sock.bind((bindAddress, 0))
+        sock.settimeout(0.2)
+    except OSError:
+        sock.close()
+        return None
     return sock
 
 
@@ -164,6 +174,8 @@ def discoverDevices(
     try:
         for bindAddress, target, targetPort in _broadcastTargets(port):
             sock = _makeSocket(bindAddress)
+            if sock is None:
+                continue
             sockets.append(sock)
             try:
                 sock.sendto(DISCOVERY_MESSAGE, (target, targetPort))
@@ -181,6 +193,13 @@ def discoverDevices(
                     data, address = sock.recvfrom(4096)
                     responded = True
                 except socket.timeout:
+                    # socket.timeout is a subclass of OSError on 3.10+, so it
+                    # must be caught first to keep the old behaviour.
+                    continue
+                except OSError:
+                    # Windows raises ConnectionResetError (WSAECONNRESET) on
+                    # UDP after an ICMP port-unreachable; skip and keep
+                    # listening on the remaining sockets.
                     continue
                 device = _parseResponse(data, address)
                 if device is not None:
