@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import time
 from time import monotonic_ns
 from typing import List, Optional, Tuple, Union
 
@@ -48,6 +49,8 @@ class NoSignalCamera(SynapseCamera):
 
     def grabFrame(self, buffer) -> Tuple[float, Optional[Frame]]:
         try:
+            # Prevent busy-spin when a physical camera is not present.
+            time.sleep(1.0 / 30.0)
             frame = generateNoSignalFrame(self._name, self._index, self.resolution)
             if buffer is not None and frame is not None:
                 h, w = frame.shape[:2]
@@ -55,7 +58,6 @@ class NoSignalCamera(SynapseCamera):
                 if h == bh and w == bw:
                     buffer[:] = frame
                     return monotonic_ns() // 1000, buffer
-                # Resize if needed
                 resized = cv2.resize(frame, (bw, bh), interpolation=cv2.INTER_AREA)
                 buffer[:] = resized
                 return monotonic_ns() // 1000, buffer
@@ -64,8 +66,8 @@ class NoSignalCamera(SynapseCamera):
             return monotonic_ns() // 1000, None
 
     def isConnected(self) -> bool:
-        # Pretend the camera is never connected
-        return False
+        # Synthetic placeholder camera; always produces a no-signal frame.
+        return True
 
     def close(self) -> None:
         pass

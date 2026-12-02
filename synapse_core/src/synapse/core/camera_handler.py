@@ -641,7 +641,10 @@ class CameraHandler:
                         cameraIndex,
                         cameraConfig,
                         CameraHandle(
-                            NoSignalCamera(),
+                            NoSignalCamera.create(
+                                name=cameraConfig.name,
+                                index=cameraIndex,
+                            ),
                             cameraConfig.name,
                             cameraIndex,
                         ),
