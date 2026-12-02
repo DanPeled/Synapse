@@ -44,3 +44,49 @@ def test_build_response_includes_all_addresses():
     assert response["addresses"] == ["10.0.0.5", "169.254.2.10"]
     assert response["nickname"] == "robot"
     assert "directLink" in response
+
+
+def test_choose_reply_address_prefers_gadget_subnet_address():
+    # The USB-C gadget link is 10.12.194.0/28 (not link-local): a reply to a
+    # host on that link must use the device's 10.12.194.1.
+    addresses = ["10.0.0.5", "10.12.194.1"]
+    with patch("synapse_net.manager_discover.getIP", return_value="10.0.0.5"):
+        assert chooseReplyAddress("10.12.194.6", addresses) == "10.12.194.1"
+
+
+def test_build_response_advertises_gadget_address():
+    from synapse_net.manager_discover import UDPDeviceResponder
+
+    with (
+        patch("synapse_net.manager_discover.socket.socket"),
+        patch(
+            "synapse_net.manager_discover._localIPv4Addresses",
+            return_value=["10.0.0.5", "10.12.194.1"],
+        ),
+        patch("synapse_net.manager_discover.getIP", return_value="10.0.0.5"),
+    ):
+        responder = UDPDeviceResponder("robot", "pi", 1234, "1.0")
+        response = responder.buildResponse("10.12.194.6")
+
+    assert response["ip"] == "10.12.194.1"
+    assert response["addresses"] == ["10.0.0.5", "10.12.194.1"]
+
+
+def test_build_response_direct_ethernet_link_local():
+    # Direct Ethernet fallback: the image tries 169.254.194.1 first on its
+    # built-in Ethernet; a reply to a link-local host uses that address.
+    from synapse_net.manager_discover import UDPDeviceResponder
+
+    with (
+        patch("synapse_net.manager_discover.socket.socket"),
+        patch(
+            "synapse_net.manager_discover._localIPv4Addresses",
+            return_value=["10.0.0.5", "169.254.194.1"],
+        ),
+        patch("synapse_net.manager_discover.getIP", return_value="10.0.0.5"),
+    ):
+        responder = UDPDeviceResponder("robot", "pi", 1234, "1.0")
+        response = responder.buildResponse("169.254.7.7")
+
+    assert response["ip"] == "169.254.194.1"
+    assert "169.254.194.1" in response["addresses"]

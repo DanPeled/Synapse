@@ -11,7 +11,7 @@ from synapse_installer.discover import _parseResponse, discoverDevices
 
 
 def _noDirectLinks(monkeypatch):
-    monkeypatch.setattr(discover_mod, "findDirectLinkInterfaces", lambda: [])
+    monkeypatch.setattr(discover_mod, "iterIPv4Interfaces", lambda: [])
 
 
 def test_parse_response_valid():
@@ -183,12 +183,17 @@ def test_parse_response_prefers_same_subnet_address():
 
 
 def test_discover_devices_broadcasts_on_direct_links(monkeypatch):
-    from synapse_installer.direct_connect import DirectLinkInterface
-
+    # Every IPv4 interface gets a bound socket with a subnet-directed
+    # broadcast: the link-local direct-Ethernet interface AND the USB-C
+    # gadget interface (10.12.194.0/28), which is not link-local.
     monkeypatch.setattr(
         discover_mod,
-        "findDirectLinkInterfaces",
-        lambda: [DirectLinkInterface("usb0", "169.254.2.100", "255.255.0.0", True)],
+        "iterIPv4Interfaces",
+        lambda: [
+            ("eth0", "192.168.1.50", "255.255.255.0"),
+            ("usb0", "169.254.2.100", "255.255.0.0"),
+            ("rndis0", "10.12.194.6", "255.255.255.240"),
+        ],
     )
     fake = FakeSocket([])
 
@@ -199,4 +204,63 @@ def test_discover_devices_broadcasts_on_direct_links(monkeypatch):
     discoverDevices(timeout=2.0)
 
     assert (b"PING_DISCOVERY", ("255.255.255.255", 45454)) in fake.sent
+    assert (b"PING_DISCOVERY", ("192.168.1.255", 45454)) in fake.sent
     assert (b"PING_DISCOVERY", ("169.254.255.255", 45454)) in fake.sent
+    assert (b"PING_DISCOVERY", ("10.12.194.15", 45454)) in fake.sent
+
+
+def test_parse_response_picks_gadget_address_matching_reply_source():
+    # The USB-C gadget link is 10.12.194.0/28 (not link-local): the reply
+    # comes from the device's 10.12.194.1 and the installer must pick that
+    # address out of the advertised list.
+    payload = json.dumps(
+        {
+            "ip": "10.72.176.5",
+            "addresses": ["10.72.176.5", "192.168.1.10", "10.12.194.1"],
+            "hostname": "robot",
+            "directLink": True,
+        }
+    ).encode()
+
+    device = _parseResponse(payload, ("10.12.194.1", 45454))
+
+    assert device is not None
+    assert device.ip == "10.12.194.1"
+    assert device.isDirectLink is True
+    assert "10.12.194.1" in device.addresses
+
+
+def test_parse_response_prefers_exact_reply_source_over_same_16():
+    # Two advertised addresses share the /16 with the reply source; the exact
+    # one (the gadget address) must win.
+    payload = json.dumps(
+        {
+            "ip": "10.12.34.5",
+            "addresses": ["10.12.34.5", "10.12.194.1"],
+            "hostname": "robot",
+        }
+    ).encode()
+
+    device = _parseResponse(payload, ("10.12.194.1", 45454))
+
+    assert device is not None
+    assert device.ip == "10.12.194.1"
+
+
+def test_parse_response_direct_ethernet_link_local_fallback():
+    # Direct Ethernet with no DHCP server: the image tries 169.254.194.1
+    # first on its built-in Ethernet, and the reply source is link-local.
+    payload = json.dumps(
+        {
+            "ip": "10.0.0.5",
+            "addresses": ["10.0.0.5", "169.254.194.1"],
+            "hostname": "robot",
+            "directLink": True,
+        }
+    ).encode()
+
+    device = _parseResponse(payload, ("169.254.194.1", 45454))
+
+    assert device is not None
+    assert device.ip == "169.254.194.1"
+    assert device.isDirectLink is True

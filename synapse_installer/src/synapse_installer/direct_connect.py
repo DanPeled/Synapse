@@ -3,16 +3,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Cross-platform detection of direct USB/Ethernet links to a coprocessor.
 
-This is the computer-side counterpart of
-:mod:`synapse.hardware.usb_gadget`. It enumerates network interfaces with
-``psutil`` (which supports Windows, macOS, and Linux) and reports interfaces
-that already have an IPv4 link-local address. The coprocessor's USB gadget uses
-link-local addressing, so no host-side network configuration is ever needed:
-the operating system assigns the address automatically when the cable is
-plugged in.
+Synapse images provide two kinds of direct link, and this module detects the
+host side of both:
 
-The ``Platform`` class from ``synapse_core`` is used to make platform decisions
-instead of ad-hoc ``os.name`` checks.
+- USB-C Ethernet gadget (boards with a device-mode USB-C port): the image's
+  configfs gadget gives the coprocessor 10.12.194.1/28 and runs a DHCP server
+  on that link, so the host gets an address in 10.12.194.0/28 automatically.
+  This is NOT link-local addressing.
+- Direct Ethernet cable (any board): with no DHCP server, both ends pick an
+  IPv4 link-local address (169.254.0.0/16); the image tries 169.254.194.1
+  first on its built-in Ethernet.
+
+Interfaces are enumerated with ``psutil`` (which supports Windows, macOS, and
+Linux). The ``Platform`` class from ``synapse_core`` is used to make platform
+decisions instead of ad-hoc ``os.name`` checks.
 """
 
 from __future__ import annotations
@@ -25,6 +29,11 @@ import psutil
 from synapse.hardware.metrics import Platform
 
 LINK_LOCAL_NETWORK = ipaddress.IPv4Network("169.254.0.0/16")
+
+# Subnet the Synapse image assigns to its USB-C Ethernet gadget
+# (10.12.194.1/28 with a DHCP server on the link; see
+# image_builder/payload/network/05-synapse-usb-gadget.network).
+GADGET_NETWORK = ipaddress.IPv4Network("10.12.194.0/28")
 
 # Interface name hints used only for labeling/diagnostics. Detection is based
 # on the actual link-local address, not on the name.
@@ -59,6 +68,22 @@ def _isLinkLocal(address: str) -> bool:
         return False
 
 
+def _inNetwork(address: str, network: ipaddress.IPv4Network) -> bool:
+    try:
+        return ipaddress.IPv4Address(address) in network
+    except ipaddress.AddressValueError:
+        return False
+
+
+def _isDirectLinkAddress(address: str) -> bool:
+    """Whether an address belongs to a Synapse direct link.
+
+    Direct links are either IPv4 link-local (direct Ethernet cable) or on the
+    image's USB-C gadget subnet (10.12.194.0/28, served by DHCP on the link).
+    """
+    return _isLinkLocal(address) or _inNetwork(address, GADGET_NETWORK)
+
+
 def _isUsbInterface(name: str, platform: type[Platform]) -> bool:
     """Best-effort classification, refined by OS-specific naming conventions."""
     lower = name.lower()
@@ -82,17 +107,34 @@ def _iterAddresses() -> Iterable[tuple[str, str, str]]:
                 yield name, str(address.address), str(netmask)
 
 
+def iterIPv4Interfaces() -> Iterable[tuple[str, str, str]]:
+    """Yield (name, IPv4 address, netmask) for every non-loopback IPv4 interface.
+
+    Discovery pings are sent out of every IPv4 interface, because a direct
+    link (USB-C gadget at 10.12.194.0/28, or link-local direct Ethernet) has
+    no default route on the host and would never see the global broadcast.
+    """
+    for name, address, netmask in _iterAddresses():
+        if address.startswith("127."):
+            continue
+        yield name, address, netmask
+
+
 def findDirectLinkInterfaces() -> List[DirectLinkInterface]:
-    """Return host interfaces with link-local addresses ready for direct links."""
+    """Return host interfaces on a Synapse direct link.
+
+    These have an IPv4 link-local address (direct Ethernet cable) or an
+    address on the image's USB-C gadget subnet (10.12.194.0/28).
+    """
     results: Dict[str, DirectLinkInterface] = {}
     for name, address, netmask in _iterAddresses():
-        if not _isLinkLocal(address):
+        if not _isDirectLinkAddress(address):
             continue
         results[name] = DirectLinkInterface(
             name=name,
             address=address,
             netmask=netmask,
-            isUsb=_isUsbInterface(name, Platform),
+            isUsb=_isUsbInterface(name, Platform) or _inNetwork(address, GADGET_NETWORK),
         )
     return list(results.values())
 
