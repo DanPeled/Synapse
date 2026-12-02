@@ -7,7 +7,6 @@ import unittest
 import warnings
 from dataclasses import dataclass
 from typing import Any, Dict, List, cast
-from unittest.mock import MagicMock
 
 import msgpack
 from ntcore import NetworkTableInstance
@@ -123,12 +122,13 @@ class TestResultDecoding(unittest.TestCase):
         return cast(bytes, msgpack.packb(payload, use_bin_type=True))
 
     def setUp(self):
-        # getResults() does not touch NetworkTables, but constructing the
-        # camera still needs an instance.
-        import ntcore
-
-        ntcore.NetworkTableInstance.getDefault = MagicMock(return_value=MagicMock())
+        self.instance = NetworkTableInstance.getDefault()
+        self.instance.startLocal()
         self.camera = SynapseCamera("Cam1")
+
+    def tearDown(self):
+        self.camera.close()
+        self.instance.stopLocal()
 
     def test_apriltag_runtime_payload(self):
         payload = {
@@ -232,3 +232,44 @@ class TestResultDecoding(unittest.TestCase):
         self.assertAlmostEqual(detection.translation.z, 9.0)
         self.assertIsInstance(detection.rotation, Rotation2d)
         self.assertAlmostEqual(detection.rotation.degrees(), 90.0)
+
+    def test_envelope_payload(self):
+        payload = {
+            "sequence": 42,
+            "timestamp": 12.5,
+            "data": {"timestamp": 1.5, "detections": [], "main_detection": None},
+        }
+        result = self.camera.getResults(ColorResult, self._pack(payload))
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result.timestamp, 1.5)
+
+    def test_get_all_unread_results_reads_queue(self):
+        instance = NetworkTableInstance.getDefault()
+        instance.startLocal()
+        try:
+            camera = SynapseCamera("QueueCam")
+            table = instance.getTable("Synapse").getSubTable("QueueCam")
+            pub = table.getSubTable("data").getRawTopic("results").publish("raw")
+            instance.flush()
+            camera._ensureResultsSubscriber()
+            instance.flush()
+
+            pub.set(self._pack({"sequence": 1, "timestamp": 0.1, "data": {"timestamp": 1.0, "detections": [], "main_detection": None}}))
+            pub.set(self._pack({"sequence": 2, "timestamp": 0.2, "data": None}))
+            instance.flush()
+            import time
+            for _ in range(20):
+                unread = camera.getAllUnreadResults(SynapsePipelineType(ColorResult, "ColorPipeline"))
+                if unread:
+                    break
+                time.sleep(0.02)
+
+            self.assertEqual([r.sequence for r in unread], [1, 2])
+            self.assertIsNotNone(unread[0].data)
+            self.assertIsNone(unread[1].data)
+            self.assertEqual(camera.getAllUnreadResults(SynapsePipelineType(ColorResult, "ColorPipeline")), [])
+            pub.close()
+            camera.close()
+        finally:
+            instance.stopLocal()
