@@ -149,7 +149,7 @@ def describeHostNetwork() -> str:
     interfaces = findDirectLinkInterfaces()
     osName = Platform.getOSType().value
     if not interfaces:
-        return f"{osName}: no link-local interfaces detected"
+        return f"{osName}: no direct-link interfaces detected"
     parts = [
         f"{item.name} ({item.address}, {'USB' if item.isUsb else 'Ethernet'})"
         for item in interfaces
