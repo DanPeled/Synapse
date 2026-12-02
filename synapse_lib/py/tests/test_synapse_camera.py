@@ -259,6 +259,7 @@ class TestResultDecoding(unittest.TestCase):
             pub.set(self._pack({"sequence": 2, "timestamp": 0.2, "data": None}))
             instance.flush()
             import time
+            unread = []
             for _ in range(20):
                 unread = camera.getAllUnreadResults(SynapsePipelineType(ColorResult, "ColorPipeline"))
                 if unread:

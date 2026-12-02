@@ -25,7 +25,8 @@ public final class SynapseApi {
   public static final String PIPELINE_TYPE = "pipeline_type";
 
   /**
-   * Per-frame pipeline results envelope, serialized with MessagePack. Contains sequence, timestamp, and data.
+   * Per-frame pipeline results envelope, serialized with MessagePack. Contains sequence,
+   * timestamp, and data.
    */
   public static final String RESULTS = "results";
 

@@ -118,12 +118,28 @@ public class SynapseCamera implements AutoCloseable {
   /** Bounded poll storage for unread pipeline results. */
   protected static final int kResultsPollStorage = 20;
 
-  /** One complete processed frame result read from the unread queue. */
+  /**
+   * One complete processed frame result read from the unread queue.
+   *
+   * @param <T> pipeline result payload type
+   */
   public static final class FrameResult<T> {
+    /** Monotonic frame sequence number, or 0 for legacy payloads. */
     public final long sequence;
+
+    /** Capture timestamp in seconds. */
     public final double timestampSeconds;
+
+    /** Decoded payload, empty for no-detection frames. */
     public final Optional<T> data;
 
+    /**
+     * Creates a frame result.
+     *
+     * @param sequence frame sequence number
+     * @param timestampSeconds capture timestamp in seconds
+     * @param data decoded payload
+     */
     public FrameResult(long sequence, double timestampSeconds, Optional<T> data) {
       this.sequence = sequence;
       this.timestampSeconds = timestampSeconds;

@@ -20,6 +20,7 @@ from typing import (
     Type,
     TypeVar,
     Union,
+    cast,
     overload,
 )
 
@@ -303,7 +304,7 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         self._resultPublishedThisFrame = True
         self.setDataValue(
             ResultsTopicKey,
-            serializePipelineResult(envelope),
+            serializePipelineResult(cast(PipelineResult, envelope)),
             isMsgpack=True,
         )
 

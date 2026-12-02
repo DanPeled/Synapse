@@ -38,10 +38,13 @@ def test_results_are_published_immediately() -> None:
         assert serialize.call_count == 5
         assert setDataValue.call_count == 5
 
-        # A "no results" transition clears stale robot-side data too.
+        # A "no results" transition publishes an explicit empty frame envelope
+        # so consumers can distinguish "no detections" from "no new data".
         pipeline.setResults(None)
         assert setDataValue.call_count == 6
-        assert setDataValue.call_args.args == ("results", b"")
+        published = setDataValue.call_args.args[1]
+        assert isinstance(published, (bytes, bytearray))
+        assert len(published) > 0
 
 
 def test_result_messages_carry_camera_id_and_coalesce_key() -> None:
