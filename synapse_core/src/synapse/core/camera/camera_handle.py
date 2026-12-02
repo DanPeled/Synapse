@@ -23,6 +23,11 @@ class CameraHandle:
     # without adding a native call to every captured frame.
     _CONNECTION_CHECK_INTERVAL: Final[float] = 0.05
 
+    # Some backends report an unknown (zero) FPS until the camera connects.
+    # A concrete value is still required when asking the native camera to change
+    # resolution, so use a common capture rate as the fallback.
+    DEFAULT_VIDEO_MODE_FPS: Final[int] = 30
+
     def __init__(self, camera: SynapseCamera, name: str, index: int) -> None:
         self.camera: SynapseCamera = camera
         self.name = name
@@ -34,9 +39,10 @@ class CameraHandle:
         self.ntTable: Optional[NetworkTable] = None
         self.ntTableName: str = ""
 
-        # Video modes and property metadata are stable for the lifetime of a
-        # camera. Cache them once here instead of re-querying the camera every
-        # time a pipeline is bound to it.
+        # Video modes and property metadata are generally stable for the
+        # lifetime of a camera. Cache them here instead of re-querying the
+        # camera every time a pipeline is bound to it. If the backend reports
+        # no usable modes yet, keep the cache empty so setVideoMode can retry.
         self._videoModes: List[VideoMode] = list(
             self.camera.enumerateVideoModes() or []
         )
@@ -100,25 +106,50 @@ class CameraHandle:
         self._startFrameThread()
 
     def setVideoMode(self, videoMode: VideoMode) -> None:
-        if not self._videoModes:
-            warn(f"No video modes on camera: {self.cameraIndex}")
-            return
+        videoModes = list(self._videoModes)
+        if not videoModes:
+            # Some camera backends report modes late or not at all. Retry the
+            # camera's enumeration first so we do not keep using a stale empty
+            # cache after the camera has finished connecting.
+            try:
+                enumeratedModes = list(self.camera.enumerateVideoModes() or [])
+            except Exception:
+                enumeratedModes = []
+            if enumeratedModes:
+                videoModes = enumeratedModes
+                self._videoModes = list(videoModes)
 
         pixelFormat = PixelFormat.MJPEG
 
-        # Always select a valid mode
-        mode = self._selectBestVideoMode(
-            videoMode.width,
-            videoMode.height,
-            videoMode.fps,
-            pixelFormat,
-            self._videoModes,
-        )
+        if videoModes:
+            # Always select a valid mode
+            mode = self._selectBestVideoMode(
+                videoMode.width,
+                videoMode.height,
+                videoMode.fps,
+                pixelFormat,
+                videoModes,
+            )
 
-        if mode is None:
-            return
+            if mode is None:
+                return
 
-        effectiveMode = VideoMode(pixelFormat, mode.width, mode.height, mode.fps)
+            effectiveMode = VideoMode(pixelFormat, mode.width, mode.height, mode.fps)
+        else:
+            # No mode information is available from the backend. Try the
+            # requested mode directly; backends like AVFoundation on macOS can
+            # still stream without reporting enumerated modes at startup.
+            requestedWidth = int(getattr(videoMode, "width", 0) or 0)
+            requestedHeight = int(getattr(videoMode, "height", 0) or 0)
+            requestedFps = int(getattr(videoMode, "fps", 0) or 0)
+            if requestedWidth <= 0 or requestedHeight <= 0:
+                warn(f"No video modes on camera: {self.cameraIndex}")
+                return
+            if requestedFps <= 0:
+                requestedFps = self.DEFAULT_VIDEO_MODE_FPS
+            effectiveMode = VideoMode(
+                pixelFormat, requestedWidth, requestedHeight, requestedFps
+            )
 
         with self._modeLock:
             # Applying a video mode can rebuild frame buffers and stall the
@@ -134,12 +165,33 @@ class CameraHandle:
                     # Try to set with exact requested values
                     self.camera.setVideoMode(videoMode)
                 except Exception:
+                    if not videoModes:
+                        warn(
+                            f"Failed to set video mode on camera {self.cameraIndex} "
+                            "with no enumerated video modes; keeping active mode"
+                        )
                     return
                 effectiveMode = VideoMode(
                     pixelFormat, videoMode.width, videoMode.height, videoMode.fps
                 )
 
             H, W = effectiveMode.height, effectiveMode.width
+
+            # Some backends translate the requested pixel format; record the
+            # mode the camera actually reports so later comparisons do not
+            # re-apply an equivalent mode on every bind.
+            try:
+                activeMode = self.camera.getVideoMode()
+            except Exception:
+                activeMode = None
+            if (
+                activeMode is not None
+                and activeMode.width == W
+                and activeMode.height == H
+            ):
+                effectiveMode = VideoMode(
+                    activeMode.pixelFormat, W, H, activeMode.fps or effectiveMode.fps
+                )
 
             # Allocate outside the frame mutex: a 1080p pool can take several
             # milliseconds and must not stall the consumer or the grabber.
@@ -223,12 +275,15 @@ class CameraHandle:
             resolution = value.split("x")
             width = int(resolution[0])
             height = int(resolution[1])
+            fps = int(self.camera.getMaxFPS())
+            if fps <= 0:
+                fps = self.DEFAULT_VIDEO_MODE_FPS
             self.setVideoMode(
                 VideoMode(
                     PixelFormat.MJPEG,
                     width,
                     height,
-                    int(self.camera.getMaxFPS()),
+                    fps,
                 )
             )
             return

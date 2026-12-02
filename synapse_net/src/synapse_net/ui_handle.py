@@ -93,7 +93,7 @@ class UIHandle:
                     ),
                 ) as httpd:
                     actual_port = httpd.server_address[1]
-                    info(f"UI available at: https://{getIP()}:{actual_port}")
+                    info(f"UI available at: http://{getIP()}:{actual_port}")
                     httpd.serve_forever()
             except OSError as e:
                 info(f"Failed to start server on port {port}: {e}")
