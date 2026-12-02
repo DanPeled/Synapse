@@ -133,7 +133,7 @@ class Platform(Enum):
 
         USB device mode depends on the SoC and the physical port, so this is a
         fast capability hint. The definitive check is discovering a UDC in
-        ``/sys/class/udc`` (see ``UsbGadgetManager.isAvailable``).
+        ``/sys/class/udc`` (see ``getUsbGadgetUdc`` below).
         """
         return cls.getCurrentPlatform() in (
             Platform.LINUX_RASPBIAN32,
