@@ -3,6 +3,8 @@ package synapse;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -21,8 +23,10 @@ import org.wpilib.networktables.NetworkTableEntry;
 import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.networktables.NetworkTableType;
 import org.wpilib.networktables.NetworkTableValue;
+import org.wpilib.networktables.PubSubOption;
 import org.wpilib.networktables.RawSubscriber;
 import org.wpilib.networktables.StringSubscriber;
+import org.wpilib.networktables.TimestampedRaw;
 import synapse.generated.SynapseApi;
 import synapse.util.deserializers.WPILibGeometryModule;
 
@@ -111,6 +115,22 @@ public class SynapseCamera implements AutoCloseable {
   protected static final ObjectMapper s_ObjectMapper =
       new ObjectMapper(new MessagePackFactory()).registerModule(new WPILibGeometryModule());
 
+  /** Bounded poll storage for unread pipeline results. */
+  protected static final int kResultsPollStorage = 20;
+
+  /** One complete processed frame result read from the unread queue. */
+  public static final class FrameResult<T> {
+    public final long sequence;
+    public final double timestampSeconds;
+    public final Optional<T> data;
+
+    public FrameResult(long sequence, double timestampSeconds, Optional<T> data) {
+      this.sequence = sequence;
+      this.timestampSeconds = timestampSeconds;
+      this.data = data;
+    }
+  }
+
   /**
    * Transform representing the physical offset between the robot's coordinate frame and the
    * camera's coordinate frame.
@@ -162,8 +182,12 @@ public class SynapseCamera implements AutoCloseable {
       m_processLatencySubscriber =
           m_table.getDoubleTopic(NetworkTableTopics.kProcessLatencyTopic).subscribe(0.0);
       // The runtime publishes pipeline results under <camera>/data/results.
+      // readQueue() returns all values since the previous call, so each frame
+      // result can be consumed exactly once.
       m_resultsSubscriber =
-          m_dataTable.getRawTopic(NetworkTableTopics.kResultsTopic).subscribe("raw", new byte[0]);
+          m_dataTable
+              .getRawTopic(NetworkTableTopics.kResultsTopic)
+              .subscribe("raw", new byte[0], PubSubOption.pollStorage(kResultsPollStorage));
     }
   }
 
@@ -456,8 +480,37 @@ public class SynapseCamera implements AutoCloseable {
     return m_resultsSubscriber;
   }
 
+  private static boolean isFrameResultEnvelope(Object payload) {
+    if (!(payload instanceof Map<?, ?> map)) return false;
+    return map.containsKey("data") && map.containsKey("timestamp") && map.containsKey("sequence");
+  }
+
+  private static long asLong(Object value) {
+    if (value instanceof Number number) return number.longValue();
+    return 0L;
+  }
+
+  private static double asDouble(Object value) {
+    if (value instanceof Number number) return number.doubleValue();
+    return 0.0;
+  }
+
+  @SuppressWarnings("unchecked")
+  private <T> Optional<T> decodePayload(TypeReference<T> typeref, Object payload) {
+    if (payload == null) return Optional.empty();
+    if (payload instanceof byte[] bytes && bytes.length == 0) return Optional.empty();
+    try {
+      return Optional.of(s_ObjectMapper.convertValue(payload, typeref));
+    } catch (IllegalArgumentException e) {
+      e.printStackTrace();
+      return Optional.empty();
+    }
+  }
+
   /**
    * Deserialize results from serialized MessagePack data.
+   *
+   * <p>Supports both the legacy raw payload and the new per-frame envelope.
    *
    * @param <T> type of the result
    * @param typeref TypeReference describing the expected type
@@ -465,8 +518,13 @@ public class SynapseCamera implements AutoCloseable {
    * @return Optional containing deserialized results
    */
   public <T> Optional<T> deserializeResults(TypeReference<T> typeref, byte[] data) {
+    if (data == null || data.length == 0) return Optional.empty();
     try {
-      return Optional.of(s_ObjectMapper.readValue(data, typeref));
+      Object payload = s_ObjectMapper.readValue(data, Object.class);
+      if (isFrameResultEnvelope(payload)) {
+        payload = ((Map<?, ?>) payload).get("data");
+      }
+      return decodePayload(typeref, payload);
     } catch (IOException e) {
       e.printStackTrace();
       return Optional.empty();
@@ -474,22 +532,55 @@ public class SynapseCamera implements AutoCloseable {
   }
 
   /**
-   * Retrieve and deserialize results from the given pipeline.
+   * Read and deserialize all unread results received since the previous call.
    *
-   * <p>This method fetches the raw serialized results for the specified pipeline, and deserializes
-   * them using the pipeline's associated TypeReference.
+   * <p>Each returned item represents one complete processed frame, including frames with zero
+   * detections. The queue is bounded by the NetworkTables subscriber poll storage.
+   *
+   * @param <T> type of the result
+   * @param pipelineType the pipeline type whose results are to be retrieved
+   * @return list of unread frame results, oldest to newest
+   */
+  public <T> List<FrameResult<T>> getAllUnreadResults(SynapsePipelineType<T> pipelineType) {
+    TimestampedRaw[] queue = m_resultsSubscriber.readQueue();
+    List<FrameResult<T>> unread = new ArrayList<>(queue.length);
+    for (TimestampedRaw entry : queue) {
+      byte[] data = entry.value;
+      if (data == null || data.length == 0) continue;
+      try {
+        Object payload = s_ObjectMapper.readValue(data, Object.class);
+        long sequence = 0;
+        double timestampSeconds = entry.timestamp / 1_000_000.0;
+        Object resultData = payload;
+        if (isFrameResultEnvelope(payload)) {
+          Map<?, ?> envelope = (Map<?, ?>) payload;
+          sequence = asLong(envelope.get("sequence"));
+          timestampSeconds = asDouble(envelope.get("timestamp"));
+          resultData = envelope.get("data");
+        }
+        Optional<T> decoded = decodePayload(pipelineType.getTypeReference(), resultData);
+        unread.add(new FrameResult<>(sequence, timestampSeconds, decoded));
+      } catch (IOException e) {
+        e.printStackTrace();
+      }
+    }
+    return unread;
+  }
+
+  /**
+   * Retrieve and deserialize the latest unread result from the given pipeline.
+   *
+   * <p>This drains queued unread results and returns the newest payload. Prefer {@link
+   * #getAllUnreadResults(SynapsePipelineType)} when every frame observation matters.
    *
    * @param <T> type of the result
    * @param pipelineType the pipeline type whose results are to be retrieved
    * @return Optional containing deserialized results if available, otherwise empty
    */
   public <T> Optional<T> getResults(SynapsePipelineType<T> pipelineType) {
-    byte[] data = m_resultsSubscriber.get();
-    if (data.length > 0) {
-      return deserializeResults(pipelineType.getTypeReference(), data);
-    } else {
-      return Optional.empty();
-    }
+    List<FrameResult<T>> unread = getAllUnreadResults(pipelineType);
+    if (unread.isEmpty()) return Optional.empty();
+    return unread.get(unread.size() - 1).data;
   }
 
   /**

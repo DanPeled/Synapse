@@ -24,7 +24,7 @@
     "results": {
       "key": "results",
       "table": "data",
-      "doc": "The latest pipeline results, serialized with MessagePack."
+      "doc": "Per-frame pipeline results envelope, serialized with MessagePack. Contains sequence, timestamp, and data."
     },
     "captureLatency": {
       "key": "captureLatency",

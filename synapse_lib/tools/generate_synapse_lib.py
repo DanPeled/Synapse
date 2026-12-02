@@ -364,7 +364,7 @@ DEFAULT_TOPIC_DOCS = {
     "pipeline": "The selected pipeline index.",
     "record": "The camera recording state.",
     "pipeline_type": "The selected pipeline's type string.",
-    "results": "The latest pipeline results, serialized with MessagePack.",
+    "results": "Per-frame pipeline results envelope, serialized with MessagePack. Contains sequence, timestamp, and data.",
     "captureLatency": "The latest capture latency, in seconds.",
     "processLatency": "The latest processing latency, in seconds.",
 }

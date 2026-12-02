@@ -24,7 +24,9 @@ public final class SynapseApi {
   /** The selected pipeline's type string. */
   public static final String PIPELINE_TYPE = "pipeline_type";
 
-  /** The latest pipeline results, serialized with MessagePack. */
+  /**
+   * Per-frame pipeline results envelope, serialized with MessagePack. Contains sequence, timestamp, and data.
+   */
   public static final String RESULTS = "results";
 
   /** The latest capture latency, in seconds. */
