@@ -31,11 +31,20 @@
 
 ## Direct coprocessor connection
 
-Synapse images support USB gadget mode on boards with a USB device-mode port.
-Connect the coprocessor directly to a computer with a USB cable and it appears
-as a USB Ethernet adapter (for SSH, deploy, and the dashboard). Link-local
-addressing and multi-interface discovery mean no manual network setup is needed
-on Windows, macOS, or Linux.
+On boards with a device-mode USB-C port (Raspberry Pi 4/5, CM4/CM5, Orange Pi 5
+/ 5 Plus, ROCK 5B), the Synapse image runs a USB-C Ethernet gadget (RNDIS with
+Microsoft OS descriptors for Windows, CDC-ECM for Linux). Connect the board to
+a computer with a USB data cable: the board is `10.12.194.1/28` and runs a DHCP
+server on that link, so the computer gets an address automatically and SSH,
+deploy, and the dashboard work with no manual network setup on Windows or
+Linux. macOS is not a supported USB-C host. Open http://10.12.194.1:3000 if
+mDNS is unavailable.
+
+Boards without a device-mode USB-C port (ROCK 5C, Dragon Q6A/Q8B, Cubie A7Z)
+can be connected straight to a computer's Ethernet port instead: with no DHCP
+server both ends pick IPv4 link-local addresses, and the board tries
+`169.254.194.1` first on its built-in Ethernet. Open http://synapse.local:3000,
+or http://169.254.194.1:3000 if mDNS is unavailable.
 See [the image builder hardware notes](image_builder/HARDWARE.md#ethernet-and-usb-c)
 for details.
 
