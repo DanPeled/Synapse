@@ -43,7 +43,7 @@ def test_build_response_includes_all_addresses():
     assert response["ip"] == "169.254.2.10"
     assert response["addresses"] == ["10.0.0.5", "169.254.2.10"]
     assert response["nickname"] == "robot"
-    assert "directLink" in response
+    assert response["directLink"] is True
 
 
 def test_choose_reply_address_prefers_gadget_subnet_address():
@@ -70,6 +70,7 @@ def test_build_response_advertises_gadget_address():
 
     assert response["ip"] == "10.12.194.1"
     assert response["addresses"] == ["10.0.0.5", "10.12.194.1"]
+    assert response["directLink"] is True
 
 
 def test_build_response_direct_ethernet_link_local():
@@ -90,3 +91,24 @@ def test_build_response_direct_ethernet_link_local():
 
     assert response["ip"] == "169.254.194.1"
     assert "169.254.194.1" in response["addresses"]
+    assert response["directLink"] is True
+
+
+def test_build_response_direct_link_false_on_robot_network():
+    # A board that supports a USB gadget is NOT a direct link when the ping
+    # arrives over the robot/field network.
+    from synapse_net.manager_discover import UDPDeviceResponder
+
+    with (
+        patch("synapse_net.manager_discover.socket.socket"),
+        patch(
+            "synapse_net.manager_discover._localIPv4Addresses",
+            return_value=["10.0.0.5", "10.12.194.1"],
+        ),
+        patch("synapse_net.manager_discover.getIP", return_value="10.0.0.5"),
+    ):
+        responder = UDPDeviceResponder("robot", "pi", 1234, "1.0")
+        response = responder.buildResponse("192.168.1.20")
+
+    assert response["ip"] == "10.0.0.5"
+    assert response["directLink"] is False
