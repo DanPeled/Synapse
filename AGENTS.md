@@ -14,6 +14,7 @@ vision runtime. This is a fork of `DanPeled/Synapse`.
 | `synapse_ui` | Next.js web UI (static export to `synapse_ui/out`) |
 | `synapse_sim` | 3D simulator + headless renderer (`assets/viewer.bundle.js` is committed) |
 | `synapse_manager` | Tauri desktop manager (vite + tsc, Rust via cargo) |
+| `synapse_gradle_plugin` | GradleRIO deploy/sim plugin (Java + Gradle, published via JitPack) |
 | `image_builder` | Signed Armbian device-image builder (see below) |
 | `examples` | Robot-side example projects |
 
