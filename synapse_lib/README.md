@@ -22,8 +22,14 @@ camera = SynapseCamera("MyCamera")  # uses the "Synapse" coprocessor table
 camera.setPipeline(1)
 camera.setRecordStatus(True)
 
-result = camera.getLatestResults(SynapsePipelineType.kColor)
+for frame in camera.getAllUnreadResults(SynapsePipelineType.kColor):
+    if frame.data is not None:
+        print(frame.sequence, frame.timestamp, frame.data)
 ```
+
+`getAllUnreadResults()` returns every frame received since the previous call.
+Each result includes the runtime `sequence` and capture `timestamp`, and frames
+with no detections are preserved with `data=None`.
 
 ### Java
 
@@ -36,9 +42,9 @@ SynapseCamera camera = new SynapseCamera("MyCamera");
 camera.setPipeline(1);
 camera.setRecordStatus(true);
 
-camera
-    .getResults(SynapsePipelineType.kColor)
-    .ifPresent(result -> System.out.println(result.timestamp));
+for (var frame : camera.getAllUnreadResults(SynapsePipelineType.kColor)) {
+  frame.data.ifPresent(result -> System.out.println(result.timestamp));
+}
 ```
 
 ## Camera API
@@ -50,7 +56,13 @@ camera
 - `getRecordingStatus()` / `setRecordStatus(boolean)`
 - `getCaptureLatency()` / `getProcessLatency()` (seconds)
 - `getSetting(Setting<T>)` / `setSetting(Setting<T>, T)`
-- `getResults(...)` for a typed pipeline result
+- `getAllUnreadResults(...)` for every unread frame result
+- `getResults(...)` / `getLatestResults(...)` for only the newest result
+- `getDroppedResultsCount()` to inspect inferred sequence gaps
+
+Unread results are buffered by NetworkTables with a bounded queue. Pass a custom
+`resultsQueueCapacity` to the `SynapseCamera` constructor to change the default
+depth of 20.
 
 Topics and settings are available as constants on
 `SynapseCamera.NetworkTableTopics` and `SynapseCamera.Setting`. The Python
@@ -72,7 +84,8 @@ class MyResult:
     label: str
 
 myPipeline = SynapsePipelineType(MyResult, "MyPipeline")
-camera.getLatestResults(myPipeline)
+for frame in camera.getAllUnreadResults(myPipeline):
+    print(frame.data)
 ```
 
 The Java equivalent accepts a Jackson `TypeReference`:
