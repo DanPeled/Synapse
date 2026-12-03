@@ -37,7 +37,7 @@ TPipelineResult = TypeVar("TPipelineResult")
 
 # NT4 local publish timestamps are 1us; a queued results subscription should be
 # able to survive short pauses in robot code without losing unread frames.
-_RESULTS_POLL_STORAGE = 20
+_DEFAULT_RESULTS_POLL_STORAGE = 20
 
 
 @dataclass(frozen=True)
@@ -102,13 +102,23 @@ class SynapseCamera:
     # Construction
     # ---------------------------------------
 
-    def __init__(self, cameraName: str, coprocessorName: str = "Synapse") -> None:
+    def __init__(
+        self,
+        cameraName: str,
+        coprocessorName: str = "Synapse",
+        resultsQueueCapacity: int = _DEFAULT_RESULTS_POLL_STORAGE,
+    ) -> None:
         """
         Constructs a new SynapseCamera with a specific coprocessor table name.
 
         :param cameraName: the camera's name
         :param coprocessorName: the NetworkTables root table for this camera
+        :param resultsQueueCapacity: maximum number of unread frame results buffered by NT4
+        :raises ValueError: if resultsQueueCapacity is not positive
         """
+        if resultsQueueCapacity < 1:
+            raise ValueError("resultsQueueCapacity must be positive")
+
         self.cameraName: str = cameraName
         self.synapseTableName: str = coprocessorName
 
@@ -119,6 +129,9 @@ class SynapseCamera:
         self.entryCache: Dict[str, NetworkTableEntry] = {}
         self.settingSubscribers: Dict[str, GenericSubscriber] = {}
         self.warnedSettingKeys: Set[str] = set()
+        self._resultsPollStorage: int = resultsQueueCapacity
+        self._lastResultSequence: int = 0
+        self._droppedResults: int = 0
 
         self.pipelineEntry: Optional[NetworkTableEntry] = None
         self.pipelineSubscriber: Optional[IntegerSubscriber] = None
@@ -465,7 +478,11 @@ class SynapseCamera:
             ).subscribe(
                 "raw",
                 b"",
-                PubSubOptions(pollStorage=_RESULTS_POLL_STORAGE),
+                PubSubOptions(
+                    pollStorage=self._resultsPollStorage,
+                    periodic=0.01,
+                    sendAll=True,
+                ),
             )
         return self.resultsSubscriber
 
@@ -523,7 +540,8 @@ class SynapseCamera:
         Each returned item is a complete frame result, including frames with zero
         detections. The queue is bounded by the NetworkTables subscriber's poll
         storage; very old unread results may be dropped by NT4 if the consumer
-        falls too far behind.
+        falls too far behind. Sequence gaps are counted in
+        :meth:`getDroppedResultsCount`.
         """
         subscriber = self._ensureResultsSubscriber()
         unread: List[FrameResult[T]] = []
@@ -548,6 +566,14 @@ class SynapseCamera:
                 timestamp = float(getattr(entry, "time", 0)) / 1_000_000.0
                 raw = payload
 
+            if sequence > 0:
+                if (
+                    self._lastResultSequence > 0
+                    and sequence > self._lastResultSequence + 1
+                ):
+                    self._droppedResults += sequence - self._lastResultSequence - 1
+                self._lastResultSequence = sequence
+
             if isinstance(raw, (bytes, bytearray)) and not raw:
                 decoded = None
             else:
@@ -557,20 +583,30 @@ class SynapseCamera:
             )
         return unread
 
+    def getDroppedResultsCount(self) -> int:
+        """Return the number of frame results inferred missing from sequence gaps."""
+        return self._droppedResults
+
+    def resetDroppedResultsCount(self) -> None:
+        """Reset the inferred dropped-result counter without touching the sequence."""
+        self._droppedResults = 0
+
+    def getResultsQueueCapacity(self) -> int:
+        """Return the configured maximum number of unread frame results."""
+        return self._resultsPollStorage
+
     def getLatestResults(self, pipelineType: "SynapsePipelineType[T]") -> Optional[T]:
         """
-        Read and deserialize the latest unread result for a pipeline.
+        Read and deserialize the latest result for a pipeline.
 
-        This drains queued unread results and returns the newest payload. Prefer
-        ``getAllUnreadResults`` when every frame observation matters.
+        This returns the most recent value and does not consume the unread queue.
+        Prefer ``getAllUnreadResults`` when every frame observation matters.
 
         :param pipelineType: the pipeline type whose results should be decoded
         :return: the latest decoded results, or ``None`` when no results are available
         """
-        unread = self.getAllUnreadResults(pipelineType)
-        if not unread:
-            return None
-        return unread[-1].data
+        data = self._ensureResultsSubscriber().getAtomic().value
+        return self.getResults(pipelineType.getResultType(), data)
 
     # ---------------------------------------
     # Cleanup

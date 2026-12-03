@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -156,6 +157,12 @@ class SynapseCameraTest {
     assertEquals(9.0, result.translation.getZ());
     // Rotation2d is sent in degrees and must come back as the same angle.
     assertEquals(90.0, result.rotation.getDegrees(), 1e-9);
+  }
+
+  @Test
+  void invalidResultsQueueCapacityIsRejected() {
+    assertThrows(
+        IllegalArgumentException.class, () -> new SynapseCamera("TestCamera", "Synapse", 0));
   }
 
   @Test

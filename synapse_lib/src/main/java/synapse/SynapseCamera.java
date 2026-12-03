@@ -115,8 +115,17 @@ public class SynapseCamera implements AutoCloseable {
   protected static final ObjectMapper s_ObjectMapper =
       new ObjectMapper(new MessagePackFactory()).registerModule(new WPILibGeometryModule());
 
-  /** Bounded poll storage for unread pipeline results. */
-  protected static final int kResultsPollStorage = 20;
+  /** Default maximum number of unread pipeline results buffered by NT4. */
+  public static final int DEFAULT_RESULTS_QUEUE_CAPACITY = 20;
+
+  /** Maximum number of unread pipeline results buffered by NT4. */
+  private final int m_resultsQueueCapacity;
+
+  /** Last observed runtime sequence, used to infer dropped results. */
+  private long m_lastResultSequence = 0;
+
+  /** Number of results inferred missing from sequence gaps. */
+  private long m_droppedResults = 0;
 
   /**
    * One complete processed frame result read from the unread queue.
@@ -162,7 +171,17 @@ public class SynapseCamera implements AutoCloseable {
    * @param cameraName the camera's name
    */
   public SynapseCamera(String cameraName) {
-    this(cameraName, "Synapse");
+    this(cameraName, "Synapse", DEFAULT_RESULTS_QUEUE_CAPACITY);
+  }
+
+  /**
+   * Constructs a new SynapseCamera with a custom unread-results queue capacity.
+   *
+   * @param cameraName the camera's name
+   * @param resultsQueueCapacity maximum number of unread frame results to buffer
+   */
+  public SynapseCamera(String cameraName, int resultsQueueCapacity) {
+    this(cameraName, "Synapse", resultsQueueCapacity);
   }
 
   /**
@@ -172,6 +191,22 @@ public class SynapseCamera implements AutoCloseable {
    * @param coprocessorName the NetworkTables root table for this camera
    */
   public SynapseCamera(String cameraName, String coprocessorName) {
+    this(cameraName, coprocessorName, DEFAULT_RESULTS_QUEUE_CAPACITY);
+  }
+
+  /**
+   * Constructs a new SynapseCamera with a specific coprocessor table name and queue capacity.
+   *
+   * @param cameraName the camera's name
+   * @param coprocessorName the NetworkTables root table for this camera
+   * @param resultsQueueCapacity maximum number of unread frame results to buffer
+   * @throws IllegalArgumentException if resultsQueueCapacity is not positive
+   */
+  public SynapseCamera(String cameraName, String coprocessorName, int resultsQueueCapacity) {
+    if (resultsQueueCapacity < 1) {
+      throw new IllegalArgumentException("resultsQueueCapacity must be positive");
+    }
+    m_resultsQueueCapacity = resultsQueueCapacity;
     m_cameraName = cameraName;
     synapseTableName = coprocessorName;
 
@@ -203,7 +238,12 @@ public class SynapseCamera implements AutoCloseable {
       m_resultsSubscriber =
           m_dataTable
               .getRawTopic(NetworkTableTopics.kResultsTopic)
-              .subscribe("raw", new byte[0], PubSubOption.pollStorage(kResultsPollStorage));
+              .subscribe(
+                  "raw",
+                  new byte[0],
+                  PubSubOption.periodic(0.01),
+                  PubSubOption.SEND_ALL,
+                  PubSubOption.pollStorage(m_resultsQueueCapacity));
     }
   }
 
@@ -551,13 +591,15 @@ public class SynapseCamera implements AutoCloseable {
    * Read and deserialize all unread results received since the previous call.
    *
    * <p>Each returned item represents one complete processed frame, including frames with zero
-   * detections. The queue is bounded by the NetworkTables subscriber poll storage.
+   * detections. The queue is bounded by the NetworkTables subscriber poll storage. Sequence gaps
+   * are counted in {@link #getDroppedResultsCount()}.
    *
    * @param <T> type of the result
    * @param pipelineType the pipeline type whose results are to be retrieved
    * @return list of unread frame results, oldest to newest
    */
   public <T> List<FrameResult<T>> getAllUnreadResults(SynapsePipelineType<T> pipelineType) {
+    if (m_resultsSubscriber == null) return new ArrayList<>();
     TimestampedRaw[] queue = m_resultsSubscriber.readQueue();
     List<FrameResult<T>> unread = new ArrayList<>(queue.length);
     for (TimestampedRaw entry : queue) {
@@ -574,6 +616,12 @@ public class SynapseCamera implements AutoCloseable {
           timestampSeconds = asDouble(envelope.get("timestamp"));
           resultData = envelope.get("data");
         }
+        if (sequence > 0) {
+          if (m_lastResultSequence > 0 && sequence > m_lastResultSequence + 1) {
+            m_droppedResults += sequence - m_lastResultSequence - 1;
+          }
+          m_lastResultSequence = sequence;
+        }
         Optional<T> decoded = decodePayload(pipelineType.getTypeReference(), resultData);
         unread.add(new FrameResult<>(sequence, timestampSeconds, decoded));
       } catch (IOException e) {
@@ -584,9 +632,32 @@ public class SynapseCamera implements AutoCloseable {
   }
 
   /**
-   * Retrieve and deserialize the latest unread result from the given pipeline.
+   * Returns the number of frame results inferred missing from sequence gaps.
    *
-   * <p>This drains queued unread results and returns the newest payload. Prefer {@link
+   * @return inferred dropped-result count
+   */
+  public long getDroppedResultsCount() {
+    return m_droppedResults;
+  }
+
+  /** Resets the inferred dropped-result counter without touching the sequence. */
+  public void resetDroppedResultsCount() {
+    m_droppedResults = 0;
+  }
+
+  /**
+   * Returns the configured maximum number of unread frame results.
+   *
+   * @return unread-results queue capacity
+   */
+  public int getResultsQueueCapacity() {
+    return m_resultsQueueCapacity;
+  }
+
+  /**
+   * Retrieve and deserialize the latest published result from the given pipeline.
+   *
+   * <p>This returns the most recent value and does not consume the unread queue. Prefer {@link
    * #getAllUnreadResults(SynapsePipelineType)} when every frame observation matters.
    *
    * @param <T> type of the result
@@ -594,9 +665,12 @@ public class SynapseCamera implements AutoCloseable {
    * @return Optional containing deserialized results if available, otherwise empty
    */
   public <T> Optional<T> getResults(SynapsePipelineType<T> pipelineType) {
-    List<FrameResult<T>> unread = getAllUnreadResults(pipelineType);
-    if (unread.isEmpty()) return Optional.empty();
-    return unread.get(unread.size() - 1).data;
+    if (m_resultsSubscriber == null) return Optional.empty();
+    TimestampedRaw latest = m_resultsSubscriber.getAtomic();
+    if (latest.timestamp == 0 || latest.value == null || latest.value.length == 0) {
+      return Optional.empty();
+    }
+    return deserializeResults(pipelineType.getTypeReference(), latest.value);
   }
 
   /**

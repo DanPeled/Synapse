@@ -274,3 +274,89 @@ class TestResultDecoding(unittest.TestCase):
             camera.close()
         finally:
             instance.stopLocal()
+
+    def test_get_latest_results_does_not_drain_unread_queue(self):
+        instance = NetworkTableInstance.getDefault()
+        instance.startLocal()
+        try:
+            camera = SynapseCamera("LatestQueueCam")
+            table = instance.getTable("Synapse").getSubTable("LatestQueueCam")
+            pub = table.getSubTable("data").getRawTopic("results").publish("raw")
+            instance.flush()
+            camera._ensureResultsSubscriber()
+            instance.flush()
+
+            pub.set(
+                self._pack(
+                    {
+                        "sequence": 1,
+                        "timestamp": 0.1,
+                        "data": {"timestamp": 1.0, "detections": [], "main_detection": None},
+                    }
+                )
+            )
+            pub.set(
+                self._pack(
+                    {
+                        "sequence": 2,
+                        "timestamp": 0.2,
+                        "data": {"timestamp": 2.0, "detections": [], "main_detection": None},
+                    }
+                )
+            )
+            instance.flush()
+            import time
+
+            latest = None
+            for _ in range(20):
+                latest = camera.getLatestResults(
+                    SynapsePipelineType(ColorResult, "ColorPipeline")
+                )
+                if latest is not None:
+                    break
+                time.sleep(0.02)
+            self.assertIsNotNone(latest)
+            assert latest is not None
+            self.assertEqual(latest.timestamp, 2.0)
+
+            unread = camera.getAllUnreadResults(
+                SynapsePipelineType(ColorResult, "ColorPipeline")
+            )
+            self.assertEqual([r.sequence for r in unread], [1, 2])
+            pub.close()
+            camera.close()
+        finally:
+            instance.stopLocal()
+
+    def test_sequence_gaps_track_dropped_results(self):
+        instance = NetworkTableInstance.getDefault()
+        instance.startLocal()
+        try:
+            camera = SynapseCamera("DroppedQueueCam", resultsQueueCapacity=5)
+            table = instance.getTable("Synapse").getSubTable("DroppedQueueCam")
+            pub = table.getSubTable("data").getRawTopic("results").publish("raw")
+            instance.flush()
+            camera._ensureResultsSubscriber()
+            instance.flush()
+
+            pub.set(self._pack({"sequence": 1, "timestamp": 0.1, "data": None}))
+            pub.set(self._pack({"sequence": 5, "timestamp": 0.5, "data": None}))
+            instance.flush()
+            import time
+
+            unread = []
+            for _ in range(20):
+                unread = camera.getAllUnreadResults(
+                    SynapsePipelineType(ColorResult, "ColorPipeline")
+                )
+                if unread:
+                    break
+                time.sleep(0.02)
+
+            self.assertEqual([r.sequence for r in unread], [1, 5])
+            self.assertEqual(camera.getDroppedResultsCount(), 3)
+            self.assertEqual(camera.getResultsQueueCapacity(), 5)
+            pub.close()
+            camera.close()
+        finally:
+            instance.stopLocal()
