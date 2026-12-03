@@ -5,6 +5,10 @@ on:
 
 jobs:
   triage:
+    # Fork PRs get a read-only GITHUB_TOKEN on pull_request events, so the
+    # labeler cannot apply labels from a fork. Skip instead of failing; to label
+    # fork PRs, allow pull_request_target through a repository Actions policy.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       pull-requests: write
