@@ -1,6 +1,5 @@
 package frc.robot;
 
-import java.util.Optional;
 import org.wpilib.drive.DifferentialDrive;
 import org.wpilib.drivers.motor.PWMSparkMax;
 import org.wpilib.driverstation.Joystick;
@@ -76,10 +75,20 @@ public class Robot extends TimedRobot {
 
     // AIM-TO-TAG LOGIC
     if (camera.getPipelineType() == SynapsePipelineType.kApriltag.typestring) {
-      Optional<ApriltagResult> results = camera.getResults(SynapsePipelineType.kApriltag);
+      // Drain every frame published since the last loop. Using the unread queue
+      // means no results are missed when the camera runs faster than the robot.
+      var frames = camera.getAllUnreadResults(SynapsePipelineType.kApriltag);
 
-      if (results.isPresent()) { // Check if we have any detected tags
-        for (var tag : results.get().tags) {
+      // Aim using the newest frame that contains a decoded result.
+      ApriltagResult latest = null;
+      for (var frame : frames) {
+        if (frame.data.isPresent()) {
+          latest = frame.data.get();
+        }
+      }
+
+      if (latest != null) { // Check if we have any detected tags
+        for (var tag : latest.tags) {
           if (tag.tagID == TAG_ID) { // Only target our specific tag
             double screenX = tag.tagPose_screenSpace[0]; // X position, 0 = center of screen
 
