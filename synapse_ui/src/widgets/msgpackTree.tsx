@@ -105,6 +105,16 @@ function TreeNode({
   );
 }
 
+function unwrapFrameResult(value: unknown): unknown {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    if ("sequence" in record && "timestamp" in record && "data" in record) {
+      return record.data;
+    }
+  }
+  return value;
+}
+
 export function MsgPackTree({
   encoded,
   name,
@@ -121,8 +131,10 @@ export function MsgPackTree({
     if (!encoded || encoded.byteLength === 0) {
       return null;
     }
-    return decode(
-      encoded instanceof ArrayBuffer ? new Uint8Array(encoded) : encoded,
+    return unwrapFrameResult(
+      decode(
+        encoded instanceof ArrayBuffer ? new Uint8Array(encoded) : encoded,
+      ),
     );
   }, [encoded]);
 
