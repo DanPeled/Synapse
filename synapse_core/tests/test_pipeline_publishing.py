@@ -7,6 +7,7 @@ import threading
 from typing import Callable, cast
 from unittest.mock import MagicMock, patch
 
+import msgpack
 from synapse.core.pipeline import Pipeline, PipelineResult, PipelineSettings
 from synapse.core.settings_api import CameraSettings
 from synapse_net.generated.messages.v1 import MessageProto, MessageTypeProto
@@ -45,6 +46,36 @@ def test_results_are_published_immediately() -> None:
         published = setDataValue.call_args.args[1]
         assert isinstance(published, (bytes, bytearray))
         assert len(published) > 0
+
+
+def test_frame_envelope_contains_sequence_and_timestamp() -> None:
+    pipeline = DummyPipeline()
+    pipeline._beginFrame(12.5, 7)
+
+    with patch.object(pipeline, "setDataValue") as setDataValue:
+        pipeline.setResults(None)
+
+    published = setDataValue.call_args.args[1]
+    envelope = msgpack.loads(published, raw=False)
+    assert envelope == {"sequence": 7, "timestamp": 12.5, "data": None}
+
+
+def test_failed_result_publish_is_retried_as_an_empty_frame() -> None:
+    pipeline = DummyPipeline()
+    pipeline._beginFrame(1.0, 3)
+
+    with patch.object(
+        pipeline, "setDataValue", side_effect=[ValueError("publish failed"), None]
+    ) as setDataValue:
+        try:
+            pipeline.setResults(PipelineResult())
+        except ValueError:
+            pass
+        pipeline._finalizeFrameResult()
+
+    assert setDataValue.call_count == 2
+    finalEnvelope = msgpack.loads(setDataValue.call_args.args[1], raw=False)
+    assert finalEnvelope == {"sequence": 3, "timestamp": 1.0, "data": None}
 
 
 def test_result_messages_carry_camera_id_and_coalesce_key() -> None:

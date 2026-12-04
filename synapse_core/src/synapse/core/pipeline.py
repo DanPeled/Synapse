@@ -301,12 +301,14 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
             "timestamp": float(self._frameTimestamp),
             "data": value,
         }
-        self._resultPublishedThisFrame = True
         self.setDataValue(
             ResultsTopicKey,
             serializePipelineResult(cast(PipelineResult, envelope)),
             isMsgpack=True,
         )
+        # Only mark the frame as published after the write succeeds, so a
+        # failed publish still gets an explicit empty frame from finalization.
+        self._resultPublishedThisFrame = True
 
     def setResults(self, value: TResultType | None) -> None:
         """Publish the current frame's result immediately.

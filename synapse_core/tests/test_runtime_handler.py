@@ -100,6 +100,26 @@ class TestRuntimeManager(unittest.TestCase):
         mock_log.assert_called_once()
         assert "Camera 1" in mock_log.call_args.args[0]
 
+    def test_pipeline_receives_capture_timestamp(self):
+        camera = MagicMock()
+        camera.name = "Camera 0"
+        self.mock_camera_handler.cameraHandles = {0: camera}
+        self.handler.pipelineBindings = {0: 0}
+        pipeline = MagicMock()
+        pipeline.processFrame.return_value = None
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
+        self.handler.sendLatency = MagicMock()
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+        with patch(
+            "synapse.core.runtime_handler.time.perf_counter", return_value=100.0
+        ):
+            self.handler._processAndPublishFrame(0, frame, captureLatency=0.025)
+
+        expectedTimestamp = pytest.approx(99.975)
+        pipeline._beginFrame.assert_called_once_with(expectedTimestamp, 1)
+        assert pipeline.processFrame.call_args.args[1] == expectedTimestamp
+
     def test_fixture_frame_reuses_rotation_destination(self):
         camera = MagicMock()
         self.mock_camera_handler.cameraHandles = {0: camera}

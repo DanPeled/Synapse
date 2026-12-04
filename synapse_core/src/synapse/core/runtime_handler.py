@@ -811,11 +811,15 @@ class RuntimeManager:
         if pipeline is not None:
             sequence = self._frameSequence.get(cameraIndex, 0) + 1
             self._frameSequence[cameraIndex] = sequence
+            # Keep the original capture time on the result, rather than the
+            # slightly later processing start. Pose estimators use this to
+            # account for vision latency, so it must describe the frame.
+            frameTimestamp = max(0.0, processStart - captureLatency)
             try:
                 begin = getattr(pipeline, "_beginFrame", None)
                 if callable(begin):
-                    begin(processStart, sequence)
-                result = pipeline.processFrame(frame, processStart)
+                    begin(frameTimestamp, sequence)
+                result = pipeline.processFrame(frame, frameTimestamp)
                 out = self.handleResults(result, cameraIndex)
                 if out is not None:
                     processedFrame = out
