@@ -185,6 +185,7 @@ class RuntimeManager:
         self._lastLatencyReportTime: dict[CameraID, float] = {}
         self._performanceLock = threading.Lock()
         self._performanceTrackers: Dict[CameraID, CameraPerformanceTracker] = {}
+        self._frameSequence: Dict[CameraID, int] = {}
         self._frameFixtureCache: Dict[
             CameraID, Tuple[Any, int, Tuple[int, int], int, np.ndarray]
         ] = {}
@@ -808,8 +809,17 @@ class RuntimeManager:
 
         processedFrame = frame
         if pipeline is not None:
+            sequence = self._frameSequence.get(cameraIndex, 0) + 1
+            self._frameSequence[cameraIndex] = sequence
+            # Keep the original capture time on the result, rather than the
+            # slightly later processing start. Pose estimators use this to
+            # account for vision latency, so it must describe the frame.
+            frameTimestamp = max(0.0, processStart - captureLatency)
             try:
-                result = pipeline.processFrame(frame, processStart)
+                begin = getattr(pipeline, "_beginFrame", None)
+                if callable(begin):
+                    begin(frameTimestamp, sequence)
+                result = pipeline.processFrame(frame, frameTimestamp)
                 out = self.handleResults(result, cameraIndex)
                 if out is not None:
                     processedFrame = out
@@ -821,6 +831,16 @@ class RuntimeManager:
                     log.err(
                         f"Pipeline error for camera {getattr(handle, 'name', cameraIndex)}: {detail}"
                     )
+            finally:
+                finalize = getattr(pipeline, "_finalizeFrameResult", None)
+                if callable(finalize):
+                    try:
+                        finalize()
+                    except Exception as e:
+                        log.err(
+                            f"Failed to finalize pipeline result for camera "
+                            f"{getattr(handle, 'name', cameraIndex)}: {e}"
+                        )
 
         processEnd = time.perf_counter()
         processLatency = processEnd - processStart

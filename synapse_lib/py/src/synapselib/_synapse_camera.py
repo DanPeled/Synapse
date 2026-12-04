@@ -6,7 +6,8 @@
 from __future__ import annotations
 
 import warnings
-from typing import Any, Dict, Generic, Optional, Set, Type, TypeVar, cast
+from dataclasses import dataclass
+from typing import Any, Dict, Generic, List, Optional, Set, Type, TypeVar, cast
 
 import msgpack
 from ntcore import (
@@ -18,6 +19,7 @@ from ntcore import (
     NetworkTableEntry,
     NetworkTableInstance,
     NetworkTableType,
+    PubSubOptions,
     RawSubscriber,
     StringSubscriber,
     Value,
@@ -32,6 +34,19 @@ T = TypeVar("T")
 
 
 TPipelineResult = TypeVar("TPipelineResult")
+
+# NT4 local publish timestamps are 1us; a queued results subscription should be
+# able to survive short pauses in robot code without losing unread frames.
+_DEFAULT_RESULTS_POLL_STORAGE = 20
+
+
+@dataclass(frozen=True)
+class FrameResult(Generic[TPipelineResult]):
+    """One complete processed frame result read from the queue."""
+
+    sequence: int
+    timestamp: float
+    data: Optional[TPipelineResult]
 
 
 class SynapsePipelineType(Generic[TPipelineResult]):
@@ -87,13 +102,23 @@ class SynapseCamera:
     # Construction
     # ---------------------------------------
 
-    def __init__(self, cameraName: str, coprocessorName: str = "Synapse") -> None:
+    def __init__(
+        self,
+        cameraName: str,
+        coprocessorName: str = "Synapse",
+        resultsQueueCapacity: int = _DEFAULT_RESULTS_POLL_STORAGE,
+    ) -> None:
         """
         Constructs a new SynapseCamera with a specific coprocessor table name.
 
         :param cameraName: the camera's name
         :param coprocessorName: the NetworkTables root table for this camera
+        :param resultsQueueCapacity: maximum number of unread frame results buffered by NT4
+        :raises ValueError: if resultsQueueCapacity is not positive
         """
+        if resultsQueueCapacity < 1:
+            raise ValueError("resultsQueueCapacity must be positive")
+
         self.cameraName: str = cameraName
         self.synapseTableName: str = coprocessorName
 
@@ -104,6 +129,9 @@ class SynapseCamera:
         self.entryCache: Dict[str, NetworkTableEntry] = {}
         self.settingSubscribers: Dict[str, GenericSubscriber] = {}
         self.warnedSettingKeys: Set[str] = set()
+        self._resultsPollStorage: int = resultsQueueCapacity
+        self._lastResultSequence: int = 0
+        self._droppedResults: int = 0
 
         self.pipelineEntry: Optional[NetworkTableEntry] = None
         self.pipelineSubscriber: Optional[IntegerSubscriber] = None
@@ -442,9 +470,47 @@ class SynapseCamera:
             )
         return self.resultsEntry
 
+    def _ensureResultsSubscriber(self) -> RawSubscriber:
+        if self.resultsSubscriber is None:
+            assert self.table is not None
+            self.resultsSubscriber = self.getDataTable().getRawTopic(
+                self.NetworkTableTopics.kResultsTopic
+            ).subscribe(
+                "raw",
+                b"",
+                PubSubOptions(
+                    pollStorage=self._resultsPollStorage,
+                    periodic=0.01,
+                    sendAll=True,
+                ),
+            )
+        return self.resultsSubscriber
+
+    @staticmethod
+    def _isFrameResultEnvelope(payload: Any) -> bool:
+        return (
+            isinstance(payload, dict)
+            and "data" in payload
+            and "timestamp" in payload
+            and "sequence" in payload
+        )
+
+    def _decodePayload(
+        self, resultType: Type[T], payload: Any
+    ) -> Optional[T]:
+        if payload is None:
+            return None
+        try:
+            return cast(T, from_dict(resultType, payload))
+        except Exception as e:
+            print(f"[SynapseCamera] Failed to decode results: {e}")
+            return None
+
     def getResults(self, resultType: Type[T], data: bytes) -> Optional[T]:
         """
         Deserialize results from serialized MessagePack data into the given dataclass type.
+
+        Supports both the legacy raw payload and the new per-frame envelope.
 
         :param resultType: type of the result (dataclass)
         :param data: serialized MessagePack bytes
@@ -454,29 +520,98 @@ class SynapseCamera:
             return None
 
         try:
-            payload = cast(Dict[str, Any], msgpack.loads(data, raw=False))
-            return cast(T, from_dict(resultType, payload))
+            payload = msgpack.loads(data, raw=False)
         except Exception as e:
             print(f"[SynapseCamera] Failed to decode results: {e}")
             return None
 
+        if self._isFrameResultEnvelope(payload):
+            payload = cast(Dict[str, Any], payload).get("data")
+
+        if isinstance(payload, (bytes, bytearray)) and not payload:
+            return None
+        return self._decodePayload(resultType, payload)
+
+    def getAllUnreadResults(
+        self, pipelineType: "SynapsePipelineType[T]"
+    ) -> List[FrameResult[T]]:
+        """Read and deserialize all results received since the previous call.
+
+        Each returned item is a complete frame result, including frames with zero
+        detections. The queue is bounded by the NetworkTables subscriber's poll
+        storage; very old unread results may be dropped by NT4 if the consumer
+        falls too far behind. Sequence gaps are counted in
+        :meth:`getDroppedResultsCount`.
+        """
+        subscriber = self._ensureResultsSubscriber()
+        unread: List[FrameResult[T]] = []
+        for entry in subscriber.readQueue():
+            data = entry.value
+            if not data:
+                continue
+            try:
+                payload = msgpack.loads(data, raw=False)
+            except Exception as e:
+                print(f"[SynapseCamera] Failed to decode results: {e}")
+                continue
+
+            if self._isFrameResultEnvelope(payload):
+                envelope = cast(Dict[str, Any], payload)
+                try:
+                    sequence = int(envelope.get("sequence", 0))
+                    timestamp = float(envelope.get("timestamp", 0.0))
+                except (TypeError, ValueError):
+                    # Keep the payload usable even if another producer sent
+                    # malformed metadata.
+                    sequence = 0
+                    timestamp = float(getattr(entry, "time", 0)) / 1_000_000.0
+                raw = envelope.get("data")
+            else:
+                # Legacy payload without envelope metadata.
+                sequence = 0
+                timestamp = float(getattr(entry, "time", 0)) / 1_000_000.0
+                raw = payload
+
+            if sequence > 0:
+                if (
+                    self._lastResultSequence > 0
+                    and sequence > self._lastResultSequence + 1
+                ):
+                    self._droppedResults += sequence - self._lastResultSequence - 1
+                self._lastResultSequence = sequence
+
+            if isinstance(raw, (bytes, bytearray)) and not raw:
+                decoded = None
+            else:
+                decoded = self._decodePayload(pipelineType.getResultType(), raw)
+            unread.append(
+                FrameResult(sequence=sequence, timestamp=timestamp, data=decoded)
+            )
+        return unread
+
+    def getDroppedResultsCount(self) -> int:
+        """Return the number of frame results inferred missing from sequence gaps."""
+        return self._droppedResults
+
+    def resetDroppedResultsCount(self) -> None:
+        """Reset the inferred dropped-result counter without touching the sequence."""
+        self._droppedResults = 0
+
+    def getResultsQueueCapacity(self) -> int:
+        """Return the configured maximum number of unread frame results."""
+        return self._resultsPollStorage
+
     def getLatestResults(self, pipelineType: "SynapsePipelineType[T]") -> Optional[T]:
         """
-        Read and deserialize the latest results for a pipeline from NetworkTables.
+        Read and deserialize the latest result for a pipeline.
 
-        Results are published under ``<camera>/data/results`` as MessagePack.
+        This returns the most recent value and does not consume the unread queue.
+        Prefer ``getAllUnreadResults`` when every frame observation matters.
 
         :param pipelineType: the pipeline type whose results should be decoded
         :return: the latest decoded results, or ``None`` when no results are available
         """
-        if self.resultsSubscriber is None:
-            assert self.table is not None
-            self.resultsSubscriber = (
-                self.getDataTable()
-                .getRawTopic(self.NetworkTableTopics.kResultsTopic)
-                .subscribe("raw", b"")
-            )
-        data = self.resultsSubscriber.get()
+        data = self._ensureResultsSubscriber().getAtomic().value
         return self.getResults(pipelineType.getResultType(), data)
 
     # ---------------------------------------
