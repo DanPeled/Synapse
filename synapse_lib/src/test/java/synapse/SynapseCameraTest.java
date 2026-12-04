@@ -133,8 +133,7 @@ class SynapseCameraTest {
         Map.of("bbox", new int[] {1, 2, 3, 4}, "center", new double[] {2.5, 4.0}, "area", 12.0);
     Map<String, Object> data =
         Map.of("timestamp", 1.5, "detections", List.of(detection), "main_detection", detection);
-    Map<String, Object> envelope =
-        Map.of("sequence", 7, "timestamp", 12.5, "data", data);
+    Map<String, Object> envelope = Map.of("sequence", 7, "timestamp", 12.5, "data", data);
 
     Optional<ColorResult> results =
         camera.deserializeResults(
