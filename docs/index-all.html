@@ -50,7 +50,7 @@ loadScripts(document, 'script');</script>
 <div class="header">
 <h1>Index</h1>
 </div>
-<a href="#I:A">A</a>&nbsp;<a href="#I:B">B</a>&nbsp;<a href="#I:C">C</a>&nbsp;<a href="#I:D">D</a>&nbsp;<a href="#I:E">E</a>&nbsp;<a href="#I:G">G</a>&nbsp;<a href="#I:H">H</a>&nbsp;<a href="#I:I">I</a>&nbsp;<a href="#I:K">K</a>&nbsp;<a href="#I:M">M</a>&nbsp;<a href="#I:N">N</a>&nbsp;<a href="#I:O">O</a>&nbsp;<a href="#I:P">P</a>&nbsp;<a href="#I:R">R</a>&nbsp;<a href="#I:S">S</a>&nbsp;<a href="#I:T">T</a>&nbsp;<a href="#I:V">V</a>&nbsp;<a href="#I:W">W</a>&nbsp;<br><a href="allclasses-index.html">All&nbsp;Classes&nbsp;and&nbsp;Interfaces</a><span class="vertical-separator">|</span><a href="allpackages-index.html">All&nbsp;Packages</a><span class="vertical-separator">|</span><a href="constant-values.html">Constant&nbsp;Field&nbsp;Values</a><span class="vertical-separator">|</span><a href="serialized-form.html">Serialized&nbsp;Form</a>
+<a href="#I:A">A</a>&nbsp;<a href="#I:B">B</a>&nbsp;<a href="#I:C">C</a>&nbsp;<a href="#I:D">D</a>&nbsp;<a href="#I:E">E</a>&nbsp;<a href="#I:F">F</a>&nbsp;<a href="#I:G">G</a>&nbsp;<a href="#I:H">H</a>&nbsp;<a href="#I:I">I</a>&nbsp;<a href="#I:K">K</a>&nbsp;<a href="#I:M">M</a>&nbsp;<a href="#I:N">N</a>&nbsp;<a href="#I:O">O</a>&nbsp;<a href="#I:P">P</a>&nbsp;<a href="#I:R">R</a>&nbsp;<a href="#I:S">S</a>&nbsp;<a href="#I:T">T</a>&nbsp;<a href="#I:V">V</a>&nbsp;<a href="#I:W">W</a>&nbsp;<br><a href="allclasses-index.html">All&nbsp;Classes&nbsp;and&nbsp;Interfaces</a><span class="vertical-separator">|</span><a href="allpackages-index.html">All&nbsp;Packages</a><span class="vertical-separator">|</span><a href="constant-values.html">Constant&nbsp;Field&nbsp;Values</a><span class="vertical-separator">|</span><a href="serialized-form.html">Serialized&nbsp;Form</a>
 <h2 class="title" id="I:A">A</h2>
 <dl class="index">
 <dt><a href="synapse/generated/SynapseApi.html#APRILTAG_PIPELINE" class="member-name-link">APRILTAG_PIPELINE</a> - Static variable in class synapse.generated.<a href="synapse/generated/SynapseApi.html" title="class in synapse.generated">SynapseApi</a></dt>
@@ -144,9 +144,17 @@ loadScripts(document, 'script');</script>
 </dl>
 <h2 class="title" id="I:D">D</h2>
 <dl class="index">
+<dt><a href="synapse/SynapseCamera.FrameResult.html#data" class="member-name-link">data</a> - Variable in class synapse.<a href="synapse/SynapseCamera.FrameResult.html" title="class in synapse">SynapseCamera.FrameResult</a></dt>
+<dd>
+<div class="block">Decoded payload, empty for no-detection frames.</div>
+</dd>
 <dt><a href="synapse/generated/SynapseApi.html#DATA_TABLE" class="member-name-link">DATA_TABLE</a> - Static variable in class synapse.generated.<a href="synapse/generated/SynapseApi.html" title="class in synapse.generated">SynapseApi</a></dt>
 <dd>
 <div class="block">The data NetworkTables subtable.</div>
+</dd>
+<dt><a href="synapse/SynapseCamera.html#DEFAULT_RESULTS_QUEUE_CAPACITY" class="member-name-link">DEFAULT_RESULTS_QUEUE_CAPACITY</a> - Static variable in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
+<dd>
+<div class="block">Default maximum number of unread pipeline results buffered by NT4.</div>
 </dd>
 <dt><a href="synapse/util/deserializers/GeometryDeserializer.html#deserialize(com.fasterxml.jackson.core.JsonParser,com.fasterxml.jackson.databind.DeserializationContext)" class="member-name-link">deserialize(JsonParser, DeserializationContext)</a> - Method in class synapse.util.deserializers.<a href="synapse/util/deserializers/GeometryDeserializer.html" title="class in synapse.util.deserializers">GeometryDeserializer</a></dt>
 <dd>
@@ -188,6 +196,13 @@ loadScripts(document, 'script');</script>
 <div class="block">Camera exposure.</div>
 </dd>
 </dl>
+<h2 class="title" id="I:F">F</h2>
+<dl class="index">
+<dt><a href="synapse/SynapseCamera.FrameResult.html#%3Cinit%3E(long,double,java.util.Optional)" class="member-name-link">FrameResult(long, double, Optional)</a> - Constructor for class synapse.<a href="synapse/SynapseCamera.FrameResult.html" title="class in synapse">SynapseCamera.FrameResult</a></dt>
+<dd>
+<div class="block">Creates a frame result.</div>
+</dd>
+</dl>
 <h2 class="title" id="I:G">G</h2>
 <dl class="index">
 <dt><a href="synapse/generated/SynapseApi.html#GAIN_SETTING" class="member-name-link">GAIN_SETTING</a> - Static variable in class synapse.generated.<a href="synapse/generated/SynapseApi.html" title="class in synapse.generated">SynapseApi</a></dt>
@@ -207,6 +222,10 @@ Transform2d, Twist2d, and their 3D counterparts.</div>
 <dd>
 <div class="block">Constructs a GeometryDeserializer for a specific WPILib geometry type.</div>
 </dd>
+<dt><a href="synapse/SynapseCamera.html#getAllUnreadResults(synapse.SynapsePipelineType)" class="member-name-link">getAllUnreadResults(SynapsePipelineType)</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
+<dd>
+<div class="block">Read and deserialize all unread results received since the previous call.</div>
+</dd>
 <dt><a href="synapse/SynapseCamera.html#getCachedEntry(java.lang.String,org.wpilib.networktables.NetworkTable)" class="member-name-link">getCachedEntry(String, NetworkTable)</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
 <dd>
 <div class="block">Retrieves a cached NetworkTableEntry for a given key.</div>
@@ -222,6 +241,10 @@ Transform2d, Twist2d, and their 3D counterparts.</div>
 <dt><a href="synapse/SynapseCamera.html#getDataTable()" class="member-name-link">getDataTable()</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
 <dd>
 <div class="block">Returns the data/results subtable.</div>
+</dd>
+<dt><a href="synapse/SynapseCamera.html#getDroppedResultsCount()" class="member-name-link">getDroppedResultsCount()</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
+<dd>
+<div class="block">Returns the number of frame results inferred missing from sequence gaps.</div>
 </dd>
 <dt><a href="synapse/SynapseCamera.Setting.html#getKey()" class="member-name-link">getKey()</a> - Method in class synapse.<a href="synapse/SynapseCamera.Setting.html" title="class in synapse">SynapseCamera.Setting</a></dt>
 <dd>&nbsp;</dd>
@@ -245,7 +268,11 @@ Transform2d, Twist2d, and their 3D counterparts.</div>
 </dd>
 <dt><a href="synapse/SynapseCamera.html#getResults(synapse.SynapsePipelineType)" class="member-name-link">getResults(SynapsePipelineType)</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
 <dd>
-<div class="block">Retrieve and deserialize results from the given pipeline.</div>
+<div class="block">Retrieve and deserialize the latest published result from the given pipeline.</div>
+</dd>
+<dt><a href="synapse/SynapseCamera.html#getResultsQueueCapacity()" class="member-name-link">getResultsQueueCapacity()</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
+<dd>
+<div class="block">Returns the configured maximum number of unread frame results.</div>
 </dd>
 <dt><a href="synapse/SynapseCamera.html#getResultsSubscriber()" class="member-name-link">getResultsSubscriber()</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
 <dd>
@@ -514,9 +541,13 @@ camera's coordinate frame.</div>
 <dd>
 <div class="block">The reprojection error of the camera pose estimate.</div>
 </dd>
+<dt><a href="synapse/SynapseCamera.html#resetDroppedResultsCount()" class="member-name-link">resetDroppedResultsCount()</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
+<dd>
+<div class="block">Resets the inferred dropped-result counter without touching the sequence.</div>
+</dd>
 <dt><a href="synapse/generated/SynapseApi.html#RESULTS" class="member-name-link">RESULTS</a> - Static variable in class synapse.generated.<a href="synapse/generated/SynapseApi.html" title="class in synapse.generated">SynapseApi</a></dt>
 <dd>
-<div class="block">The latest pipeline results, serialized with MessagePack.</div>
+<div class="block">Per-frame pipeline results envelope, serialized with MessagePack.</div>
 </dd>
 </dl>
 <h2 class="title" id="I:S">S</h2>
@@ -528,6 +559,10 @@ camera's coordinate frame.</div>
 <dt><a href="synapse/generated/SynapseApi.html#SATURATION_SETTING" class="member-name-link">SATURATION_SETTING</a> - Static variable in class synapse.generated.<a href="synapse/generated/SynapseApi.html" title="class in synapse.generated">SynapseApi</a></dt>
 <dd>
 <div class="block">Camera saturation.</div>
+</dd>
+<dt><a href="synapse/SynapseCamera.FrameResult.html#sequence" class="member-name-link">sequence</a> - Variable in class synapse.<a href="synapse/SynapseCamera.FrameResult.html" title="class in synapse">SynapseCamera.FrameResult</a></dt>
+<dd>
+<div class="block">Monotonic frame sequence number, or 0 for legacy payloads.</div>
 </dd>
 <dt><a href="synapse/SynapseCamera.html#setPipeline(long)" class="member-name-link">setPipeline(long)</a> - Method in class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
 <dd>
@@ -588,9 +623,21 @@ methods for retrieving results and metrics.</div>
 <dd>
 <div class="block">Constructs a new SynapseCamera using the default coprocessor table name "Synapse".</div>
 </dd>
+<dt><a href="synapse/SynapseCamera.html#%3Cinit%3E(java.lang.String,int)" class="member-name-link">SynapseCamera(String, int)</a> - Constructor for class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
+<dd>
+<div class="block">Constructs a new SynapseCamera with a custom unread-results queue capacity.</div>
+</dd>
 <dt><a href="synapse/SynapseCamera.html#%3Cinit%3E(java.lang.String,java.lang.String)" class="member-name-link">SynapseCamera(String, String)</a> - Constructor for class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
 <dd>
 <div class="block">Constructs a new SynapseCamera with a specific coprocessor table name.</div>
+</dd>
+<dt><a href="synapse/SynapseCamera.html#%3Cinit%3E(java.lang.String,java.lang.String,int)" class="member-name-link">SynapseCamera(String, String, int)</a> - Constructor for class synapse.<a href="synapse/SynapseCamera.html" title="class in synapse">SynapseCamera</a></dt>
+<dd>
+<div class="block">Constructs a new SynapseCamera with a specific coprocessor table name and queue capacity.</div>
+</dd>
+<dt><a href="synapse/SynapseCamera.FrameResult.html" class="type-name-link" title="class in synapse">SynapseCamera.FrameResult&lt;T&gt;</a> - Class in <a href="synapse/package-summary.html">synapse</a></dt>
+<dd>
+<div class="block">One complete processed frame result read from the unread queue.</div>
 </dd>
 <dt><a href="synapse/SynapseCamera.NetworkTableTopics.html" class="type-name-link" title="class in synapse">SynapseCamera.NetworkTableTopics</a> - Class in <a href="synapse/package-summary.html">synapse</a></dt>
 <dd>
@@ -630,6 +677,10 @@ methods for retrieving results and metrics.</div>
 <dt><a href="synapse/pipelines/color/ColorResult.html#timestamp" class="member-name-link">timestamp</a> - Variable in class synapse.pipelines.color.<a href="synapse/pipelines/color/ColorResult.html" title="class in synapse.pipelines.color">ColorResult</a></dt>
 <dd>
 <div class="block">The timestamp in seconds when the frame was processed.</div>
+</dd>
+<dt><a href="synapse/SynapseCamera.FrameResult.html#timestampSeconds" class="member-name-link">timestampSeconds</a> - Variable in class synapse.<a href="synapse/SynapseCamera.FrameResult.html" title="class in synapse">SynapseCamera.FrameResult</a></dt>
+<dd>
+<div class="block">Capture timestamp in seconds.</div>
 </dd>
 <dt><a href="synapse/pipelines/apriltag/ApriltagDetection.html#tx()" class="member-name-link">tx()</a> - Method in class synapse.pipelines.apriltag.<a href="synapse/pipelines/apriltag/ApriltagDetection.html" title="class in synapse.pipelines.apriltag">ApriltagDetection</a></dt>
 <dd>
@@ -676,7 +727,7 @@ instance for chaining.</div>
 geometry types.</div>
 </dd>
 </dl>
-<a href="#I:A">A</a>&nbsp;<a href="#I:B">B</a>&nbsp;<a href="#I:C">C</a>&nbsp;<a href="#I:D">D</a>&nbsp;<a href="#I:E">E</a>&nbsp;<a href="#I:G">G</a>&nbsp;<a href="#I:H">H</a>&nbsp;<a href="#I:I">I</a>&nbsp;<a href="#I:K">K</a>&nbsp;<a href="#I:M">M</a>&nbsp;<a href="#I:N">N</a>&nbsp;<a href="#I:O">O</a>&nbsp;<a href="#I:P">P</a>&nbsp;<a href="#I:R">R</a>&nbsp;<a href="#I:S">S</a>&nbsp;<a href="#I:T">T</a>&nbsp;<a href="#I:V">V</a>&nbsp;<a href="#I:W">W</a>&nbsp;<br><a href="allclasses-index.html">All&nbsp;Classes&nbsp;and&nbsp;Interfaces</a><span class="vertical-separator">|</span><a href="allpackages-index.html">All&nbsp;Packages</a><span class="vertical-separator">|</span><a href="constant-values.html">Constant&nbsp;Field&nbsp;Values</a><span class="vertical-separator">|</span><a href="serialized-form.html">Serialized&nbsp;Form</a></main>
+<a href="#I:A">A</a>&nbsp;<a href="#I:B">B</a>&nbsp;<a href="#I:C">C</a>&nbsp;<a href="#I:D">D</a>&nbsp;<a href="#I:E">E</a>&nbsp;<a href="#I:F">F</a>&nbsp;<a href="#I:G">G</a>&nbsp;<a href="#I:H">H</a>&nbsp;<a href="#I:I">I</a>&nbsp;<a href="#I:K">K</a>&nbsp;<a href="#I:M">M</a>&nbsp;<a href="#I:N">N</a>&nbsp;<a href="#I:O">O</a>&nbsp;<a href="#I:P">P</a>&nbsp;<a href="#I:R">R</a>&nbsp;<a href="#I:S">S</a>&nbsp;<a href="#I:T">T</a>&nbsp;<a href="#I:V">V</a>&nbsp;<a href="#I:W">W</a>&nbsp;<br><a href="allclasses-index.html">All&nbsp;Classes&nbsp;and&nbsp;Interfaces</a><span class="vertical-separator">|</span><a href="allpackages-index.html">All&nbsp;Packages</a><span class="vertical-separator">|</span><a href="constant-values.html">Constant&nbsp;Field&nbsp;Values</a><span class="vertical-separator">|</span><a href="serialized-form.html">Serialized&nbsp;Form</a></main>
 </div>
 </body>
 </html>
