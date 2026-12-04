@@ -127,6 +127,38 @@ class SynapseCameraTest {
     assertNotNull(result.main_detection);
   }
 
+  @Test
+  void testGetResultsFromFrameEnvelope() throws IOException {
+    Map<String, Object> detection =
+        Map.of("bbox", new int[] {1, 2, 3, 4}, "center", new double[] {2.5, 4.0}, "area", 12.0);
+    Map<String, Object> data =
+        Map.of("timestamp", 1.5, "detections", List.of(detection), "main_detection", detection);
+    Map<String, Object> envelope =
+        Map.of("sequence", 7, "timestamp", 12.5, "data", data);
+
+    Optional<ColorResult> results =
+        camera.deserializeResults(
+            new TypeReference<ColorResult>() {}, mapper.writeValueAsBytes(envelope));
+
+    assertTrue(results.isPresent());
+    assertEquals(1.5, results.get().timestamp);
+    assertEquals(1, results.get().detections.length);
+  }
+
+  @Test
+  void testEmptyFrameEnvelopeDecodesToEmpty() throws IOException {
+    Map<String, Object> envelope = new HashMap<>();
+    envelope.put("sequence", 8);
+    envelope.put("timestamp", 13.0);
+    envelope.put("data", null);
+
+    Optional<ColorResult> results =
+        camera.deserializeResults(
+            new TypeReference<ColorResult>() {}, mapper.writeValueAsBytes(envelope));
+
+    assertTrue(results.isEmpty());
+  }
+
   /** Custom result classes can use WPILib geometry directly; Synapse sends plain arrays. */
   static class CustomResult {
     public Pose3d pose;

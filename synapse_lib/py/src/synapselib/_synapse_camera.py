@@ -557,8 +557,14 @@ class SynapseCamera:
 
             if self._isFrameResultEnvelope(payload):
                 envelope = cast(Dict[str, Any], payload)
-                sequence = int(envelope.get("sequence", 0))
-                timestamp = float(envelope.get("timestamp", 0.0))
+                try:
+                    sequence = int(envelope.get("sequence", 0))
+                    timestamp = float(envelope.get("timestamp", 0.0))
+                except (TypeError, ValueError):
+                    # Keep the payload usable even if another producer sent
+                    # malformed metadata.
+                    sequence = 0
+                    timestamp = float(getattr(entry, "time", 0)) / 1_000_000.0
                 raw = envelope.get("data")
             else:
                 # Legacy payload without envelope metadata.

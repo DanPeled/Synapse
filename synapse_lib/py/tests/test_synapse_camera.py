@@ -7,6 +7,7 @@ import unittest
 import warnings
 from dataclasses import dataclass
 from typing import Any, Dict, List, cast
+from unittest.mock import MagicMock
 
 import msgpack
 from ntcore import NetworkTableInstance
@@ -243,6 +244,33 @@ class TestResultDecoding(unittest.TestCase):
         self.assertIsNotNone(result)
         assert result is not None
         self.assertEqual(result.timestamp, 1.5)
+
+    def test_malformed_envelope_metadata_does_not_break_queue(self):
+        entry = MagicMock()
+        entry.value = self._pack(
+            {
+                "sequence": "not-a-number",
+                "timestamp": "not-a-number",
+                "data": {
+                    "timestamp": 1.5,
+                    "detections": [],
+                    "main_detection": None,
+                },
+            }
+        )
+        entry.time = 1_000_000
+        subscriber = MagicMock()
+        subscriber.readQueue.return_value = [entry]
+        self.camera.resultsSubscriber = subscriber
+
+        unread = self.camera.getAllUnreadResults(
+            SynapsePipelineType(ColorResult, "ColorPipeline")
+        )
+
+        self.assertEqual(len(unread), 1)
+        self.assertEqual(unread[0].sequence, 0)
+        self.assertEqual(unread[0].timestamp, 1.0)
+        self.assertIsNotNone(unread[0].data)
 
     def test_get_all_unread_results_reads_queue(self):
         instance = NetworkTableInstance.getDefault()
