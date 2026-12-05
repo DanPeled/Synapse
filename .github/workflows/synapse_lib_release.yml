@@ -1,6 +1,8 @@
 name: SynapseLib Release
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       releaseVersion:
@@ -34,7 +36,6 @@ jobs:
       id-token: write
 
     env:
-      releaseVersion: ${{ inputs.releaseVersion }}
       workingDirectory: ${{ github.workspace }}/synapse_lib
 
     steps:
@@ -42,6 +43,40 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.releaseVersion }}
+          INPUT_FORCE_DEV: ${{ inputs.forceDev }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [ "$EVENT_NAME" = "release" ]; then
+            VERSION="$RELEASE_TAG"
+            VERSION="${VERSION#v}"
+            FORCE_DEV=false
+            IS_DEV=false
+          elif [ "$INPUT_FORCE_DEV" = "true" ] || [ "$INPUT_VERSION" = "dev" ]; then
+            VERSION="dev"
+            FORCE_DEV=true
+            IS_DEV=true
+          else
+            VERSION="$INPUT_VERSION"
+            VERSION="${VERSION#v}"
+            FORCE_DEV=false
+            IS_DEV=false
+          fi
+
+          if [ -z "$VERSION" ]; then
+            echo "releaseVersion is required" >&2
+            exit 1
+          fi
+
+          echo "releaseVersion=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "forceDev=$FORCE_DEV" >> "$GITHUB_OUTPUT"
+          echo "isDev=$IS_DEV" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$VERSION forceDev=$FORCE_DEV isDev=$IS_DEV"
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -56,11 +91,11 @@ jobs:
 
       - name: Set release version
         run: |
-          sed -i "s/^synapseVersion=.*/synapseVersion=${{ inputs.releaseVersion }}/" versions.properties
-          echo "Set synapseVersion=${{ inputs.releaseVersion }}"
+          sed -i "s/^synapseVersion=.*/synapseVersion=${{ steps.meta.outputs.releaseVersion }}/" versions.properties
+          echo "Set synapseVersion=${{ steps.meta.outputs.releaseVersion }}"
 
       - name: Force dev version
-        if: ${{ inputs.forceDev }}
+        if: ${{ steps.meta.outputs.forceDev == 'true' }}
         run: |
           sed -i 's/^synapseVersion=.*/synapseVersion=dev/' versions.properties
           echo "Forced synapseVersion=dev"
@@ -79,36 +114,60 @@ jobs:
         run: ./gradlew installSystemCoreToolchain
         working-directory: ${{ env.workingDirectory }}
 
-      - name: Build synapse_lib
-        run: ./gradlew build
-        working-directory: ${{ env.workingDirectory }}
-
       - name: Checkout gh-pages branch
         uses: actions/checkout@v4
         with:
           ref: gh-pages
           path: ${{ env.workingDirectory }}/vendordep/
 
+      - name: Build synapse_lib
+        run: ./gradlew build
+        working-directory: ${{ env.workingDirectory }}
+
       - name: Gradle Publish
         run: ./gradlew publish
         working-directory: ${{ env.workingDirectory }}
 
+      - name: Generate vendor JSON
+        run: ./gradlew vendordepJson
+        working-directory: ${{ env.workingDirectory }}
+
       - name: Create versioned vendor JSON
         run: |
-          cp SynapseLib.json SynapseLib-${{ inputs.releaseVersion }}.json
+          cp SynapseLib.json "SynapseLib-${{ steps.meta.outputs.releaseVersion }}.json"
+        working-directory: ${{ env.workingDirectory }}/vendordep/
+
+      - name: Restore dev-only gh-pages files
+        if: ${{ steps.meta.outputs.isDev == 'true' }}
+        run: |
+          # Dev publishes must not move the root vendordep, docs, or versioned maven folders.
+          git checkout -- docs SynapseLib.json
         working-directory: ${{ env.workingDirectory }}/vendordep/
 
       - name: Commit and push gh-pages updates
         run: |
-          git add .
-          git commit -m "Automatically add SynapseLib version ${{ inputs.releaseVersion }}"
+          set -e
+          if [ "${{ steps.meta.outputs.isDev }}" = "true" ]; then
+            git add "SynapseLib-dev.json" "maven/dev"
+            COMMIT_MSG="Update SynapseLib dev release"
+          else
+            git add "SynapseLib.json" "SynapseLib-${{ steps.meta.outputs.releaseVersion }}.json" "maven/${{ steps.meta.outputs.releaseVersion }}" docs
+            COMMIT_MSG="Publish SynapseLib ${{ steps.meta.outputs.releaseVersion }}"
+          fi
+          if git diff --staged --quiet; then
+            echo "No gh-pages changes to commit"
+            exit 0
+          fi
+          git commit -m "$COMMIT_MSG"
           git push
         working-directory: ${{ env.workingDirectory }}/vendordep/
 
       - name: Setup Pages
+        if: ${{ steps.meta.outputs.isDev != 'true' }}
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
+        if: ${{ steps.meta.outputs.isDev != 'true' }}
         uses: actions/upload-pages-artifact@v4
         with:
           name: github-pages
@@ -116,7 +175,8 @@ jobs:
           path: ${{ env.workingDirectory }}/vendordep/
 
       - name: Deploy to GitHub Pages
+        if: ${{ steps.meta.outputs.isDev != 'true' }}
         uses: actions/deploy-pages@v4
 
       - name: Output Pages Tree
-        run: find ${{ env.workingDirectory }}/vendordep/ -type f
+        run: find ${{ env.workingDirectory }}/vendordep/ -maxdepth 3 -type f | sort | tail -120
