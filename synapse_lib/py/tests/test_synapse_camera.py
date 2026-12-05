@@ -74,6 +74,19 @@ class TestSynapseCamera(unittest.TestCase):
         self.assertIsNotNone(self.camera.pipelineTypeSubscriber)
         publisher.close()
 
+    def test_is_using_pipeline(self):
+        publisher = self.table.getStringTopic(
+            SynapseCamera.NetworkTableTopics.kPipelineTypeTopic
+        ).publish()
+        publisher.set(SynapsePipelineType.kApriltag.typestring)
+        self.instance.flush()
+
+        self.assertTrue(self.camera.isUsingPipeline(SynapsePipelineType.kApriltag))
+        self.assertTrue(self.camera.isUsingPipeline(SynapsePipelineType.kApriltag.typestring))
+        self.assertFalse(self.camera.isUsingPipeline(SynapsePipelineType.kColor))
+        self.assertFalse(self.camera.isUsingPipeline("ColorPipeline"))
+        publisher.close()
+
     def test_cached_entries_are_keyed_by_full_topic_path(self):
         settings = self.instance.getTable("/Synapse/CacheTest/settings")
         data = self.instance.getTable("/Synapse/CacheTest/data")

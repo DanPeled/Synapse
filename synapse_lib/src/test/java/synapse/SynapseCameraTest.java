@@ -2,6 +2,7 @@ package synapse;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -104,6 +105,23 @@ class SynapseCameraTest {
     assertNull(result.cameraEstimate_fieldSpace);
     assertNull(result.cameraEstimate_fieldSpace3d());
     assertEquals(0, result.tags.length);
+  }
+
+  @Test
+  void testIsUsingPipeline() {
+    SynapseCamera camera =
+        new SynapseCamera("PipeTest") {
+          @Override
+          public String getPipelineType() {
+            return SynapsePipelineType.kApriltag.typestring;
+          }
+        };
+
+    assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag));
+    assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag.typestring));
+    assertTrue(camera.isUsingPipeline("ApriltagPipeline"));
+    assertFalse(camera.isUsingPipeline(SynapsePipelineType.kColor));
+    assertFalse(camera.isUsingPipeline("ColorPipeline"));
   }
 
   @Test

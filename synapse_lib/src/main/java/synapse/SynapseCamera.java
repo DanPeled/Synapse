@@ -399,6 +399,26 @@ public class SynapseCamera implements AutoCloseable {
   }
 
   /**
+   * Returns whether the camera is currently using the given pipeline.
+   *
+   * @param pipeline The pipeline type to compare against
+   * @return {@code true} if the current pipeline type string matches
+   */
+  public boolean isUsingPipeline(SynapsePipelineType<?> pipeline) {
+    return isUsingPipeline(pipeline.typestring);
+  }
+
+  /**
+   * Returns whether the camera is currently using the given pipeline type string.
+   *
+   * @param typestring The pipeline type string to compare against
+   * @return {@code true} if the current pipeline type string matches
+   */
+  public boolean isUsingPipeline(String typestring) {
+    return getPipelineType().equals(typestring);
+  }
+
+  /**
    * Returns whether the camera is currently recording.
    *
    * @return true if recording, false otherwise
@@ -901,12 +921,12 @@ public class SynapseCamera implements AutoCloseable {
 
   @Override
   public void close() throws Exception {
-    m_captureLatencySubscriber.close();
-    m_processLatencySubscriber.close();
-    m_pipelineTypeSubscriber.close();
-    m_pipelineSubscriber.close();
-    m_recordStateSubscriber.close();
-    m_resultsSubscriber.close();
+    if (m_captureLatencySubscriber != null) m_captureLatencySubscriber.close();
+    if (m_processLatencySubscriber != null) m_processLatencySubscriber.close();
+    if (m_pipelineTypeSubscriber != null) m_pipelineTypeSubscriber.close();
+    if (m_pipelineSubscriber != null) m_pipelineSubscriber.close();
+    if (m_recordStateSubscriber != null) m_recordStateSubscriber.close();
+    if (m_resultsSubscriber != null) m_resultsSubscriber.close();
     m_settingReaders.values().forEach(SettingReader::close);
     m_settingReaders.clear();
     m_warnedSettingKeys.clear();
