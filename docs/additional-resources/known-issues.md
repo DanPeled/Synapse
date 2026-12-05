@@ -47,11 +47,11 @@ The installer verifies SSH host keys. Synapse Manager runs `synapse_installer in
 
 ## Automatic discovery can report `127.0.0.1`
 
-**Affects:** `python -m synapse_installer device add` → **Automatic** on a device that cannot determine its outbound network address
+**Affects:** `python -m synapse_installer device add` → **Automatic** when the device and your computer share no reachable IPv4 subnet
 
-The runtime reports the address of the interface it would use to reach the internet. If it cannot determine one, it falls back to `127.0.0.1`. The installer accepts that value and saves it as the device IP, so deploys to that entry fail.
+The runtime includes all of its IPv4 addresses in the discovery reply, and the installer prefers the address on the same link as the reply. USB gadget and direct links therefore resolve to their `169.254.x.x` address instead of a default-route address. If the reply contains no address on a subnet your computer can reach, the installer can still fall back to a value such as `127.0.0.1` and save it as the device IP, so deploys to that entry fail.
 
-**Workaround:** Add the device manually with its real IP address.
+**Workaround:** Add the device manually with its real IP address, or connect over a network where both machines share a subnet.
 
 ## Camera settings are not published to NetworkTables by default
 

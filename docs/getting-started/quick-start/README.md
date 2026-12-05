@@ -135,8 +135,15 @@ Then read results:
 
 ```java
 SynapseCamera camera = new SynapseCamera("camera0", "Synapse");
-Optional<ApriltagResult> result = camera.getResults(SynapsePipelineType.kApriltag);
+
+for (var frame : camera.getAllUnreadResults(SynapsePipelineType.kApriltag)) {
+  frame.data.ifPresent(result -> {
+    // use result.tags, result.cameraEstimate_fieldSpace, ...
+  });
+}
 ```
+
+`getAllUnreadResults` returns every frame received since the last call. Each frame carries a `sequence` number and a capture `timestamp`. If you only need the newest value, use `camera.getResults(...)` instead.
 
 See [Getting Target Data](../../robot-interfacing/synapse-bridge/getting-target-data.md).
 

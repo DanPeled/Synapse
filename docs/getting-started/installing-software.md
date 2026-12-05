@@ -116,8 +116,13 @@ Every image uses the same layout:
 | Python virtual environment | `$HOME/.venv` |
 | systemd service | `synapse-runtime` |
 | Passwordless `sudo` rule | `/etc/sudoers.d/90-synapse-<user>` |
+| USB gadget service | `synapse-usb-gadget` (supported boards only) |
 
 The sample project starts without a camera. Replace it with a real project using `python -m synapse_installer deploy` when you are ready.
+
+#### Direct USB connection
+
+On boards with a USB device-mode controller, the image enables a `synapse-usb-gadget` service. Connect a USB data cable to the board's device-mode port and it appears as both a USB Ethernet adapter and a USB mass-storage drive. The Ethernet side uses a `169.254.x.x` link-local address, so the dashboard, SSH, and discovery work without a router. See [Networking](quick-start/networking.md#direct-usb-connection) for supported boards and details.
 
 #### Flashable images
 
@@ -163,8 +168,8 @@ Change the default password before putting a device on an untrusted network. The
 Images keep DHCP enabled so the device can reach the internet, DNS, and a default gateway. To make it reachable at a predictable robot-network address, set an optional static address under **Settings > Network Settings**. It is added as a secondary address while DHCP stays enabled. See [Settings Page](../usage/built-in-pipelines-1/settings-page.md#dhcp-and-static-addresses).
 
 1. Flash the image or apply the overlay as described above.
-2. Boot the device and connect it to your network. See [Networking](quick-start/networking.md).
-3. Find its IP address from your router, or run `hostname -I` on the device.
+2. Boot the device and connect it to your network, or connect it directly over USB on a supported board. See [Networking](quick-start/networking.md).
+3. Find its IP address from your router, from the link-local address shown by the USB gadget, or by running `hostname -I` on the device.
 4. Connect over SSH using the credentials from the table above:
 
    ```bash

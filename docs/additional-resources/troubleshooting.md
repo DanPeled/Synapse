@@ -31,6 +31,20 @@ If you are running on a laptop, try `http://localhost:3000`.
 
 If the page loads but the camera stream is blank, refresh the browser. The stream is served over HTTP starting at port `1180`.
 
+## USB direct connection does not appear
+
+On boards that support USB gadget mode, the device should show up as a USB Ethernet adapter and a mass-storage drive. If it does not:
+
+| Check | What to do |
+| --- | --- |
+| Port | Use the board's **device-mode / OTG** port, not a host USB port |
+| Cable | Use a data cable, not a charge-only cable |
+| Service | On the device, check `sudo systemctl status synapse-usb-gadget` |
+| Board support | x86_64 mini PCs and boards without a device-mode controller do not run the gadget |
+| Computer interface | Look for a new network interface with a `169.254.x.x` address after plugging in |
+
+A `169.254.x.x` address is link-local. You do not need to set a static IP on your laptop. If discovery still does not find the device, add it manually with its link-local address.
+
 ## No cameras found
 
 1. Check the camera is connected and powered.
@@ -54,7 +68,7 @@ Work through this list in order:
 2. **Root table** — The runtime's **NetworkTable** value must match the name passed to `SynapseCamera`. The default is `Synapse`.
 3. **Camera name** — The name passed to `SynapseCamera` must match the camera nickname in the dashboard.
 4. **Pipeline type** — Call `getPipelineType()` and confirm it matches the result class you are decoding.
-5. **Results published** — The pipeline may not have produced a result yet. Check for `hasResults` or look at the dashboard results panel.
+5. **Results published** — The runtime publishes an empty frame envelope when the pipeline finds nothing. If `getAllUnreadResults(...)` returns frames with empty `data`, the connection works but there is no detection yet. Check `hasResults` or the dashboard results panel.
 6. **Network** — The robot controller and coprocessor must be on the same network and able to reach each other.
 
 {% hint style="info" %}
@@ -72,7 +86,7 @@ If a connection is not established within about 10 seconds, the runtime logs a t
 | Blurry or dark image | Improve lighting, focus the lens, increase exposure |
 | Crop excludes the tag | Check `crop_x` and `crop_y` |
 | Tags rejected by detection filters | Tune `min_contrast`, `min_border_cells`, `sharpening`, and `max_hamming` |
-| Wrong field map | Replace `deploy/fmap.json` with the map for your field |
+| Wrong field map | Point **Field Map File** at the map for your field, or replace `deploy/fmap.json` |
 | Tag ID excluded | Check `tag_filter` (an empty list accepts every tag) |
 
 Start from the defaults and change one setting at a time.
@@ -81,7 +95,7 @@ Start from the defaults and change one setting at a time.
 
 1. **Tag size** — `tag_size` must match the physical tag size in meters. The default `0.1651` is 6.5 inches.
 2. **Calibration** — Calibrate at the resolution the pipeline uses.
-3. **Field map** — The tag IDs and poses in `deploy/fmap.json` must match your field.
+3. **Field map** — The file selected by **Field Map File** (default `deploy/fmap.json`) must contain the tag IDs and poses for your field.
 4. **Mount offset** — For robot pose, set `robotToCameraOffset` accurately. A few centimeters of error becomes a large field error.
 5. **Single tag** — One tag gives an ambiguous pose. Prefer multiple tags, reject high `reprojection_error`, and fuse with odometry.
 

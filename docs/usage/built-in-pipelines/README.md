@@ -13,7 +13,7 @@ Detects AprilTags and estimates the camera's pose relative to the field.
 
 - **Class:** `ApriltagPipeline`
 - **Use it for:** robot localization, aiming at field elements, pose estimation, distance to a tag.
-- **Needs:** camera calibration, a field map (`deploy/fmap.json`), and correct tag size.
+- **Needs:** camera calibration, a field map (default `deploy/fmap.json`, selected by `field_map_file`), and correct tag size.
 
 [AprilTag Pipeline](apriltag-pipeline/README.md)
 

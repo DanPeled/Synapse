@@ -9,7 +9,7 @@ If you write a [custom pipeline](../../usage/custom-pipelines/README.md), you ca
 
 | Channel | Pipeline method | NetworkTables key | Encoding |
 | --- | --- | --- | --- |
-| Final results | `setResults(result)` | `<camera>/data/results` | MessagePack bytes |
+| Final results | `setResults(result)` | `<camera>/data/results` | MessagePack envelope with `sequence`, `timestamp`, and `data` |
 | Auxiliary values | `setDataValue(key, value)` | `<camera>/data/<key>` | Native value |
 
 ## Reading auxiliary values
@@ -55,11 +55,11 @@ label = data.getEntry("label").getString("")
 
 Always pass a default value. If the pipeline has not published the key yet, the entry does not exist, and a read without a default returns an empty/zero value or raises depending on the API.
 
-Java's `SynapseCamera.getDataTable()` is `protected`, so use the explicit table path shown above from robot code. For final results, prefer the public `getResults(...)` / `getLatestResults(...)` APIs below.
+Java's `SynapseCamera.getDataTable()` is `protected`, so use the explicit table path shown above from robot code. For final results, prefer the public `getAllUnreadResults(...)` / `getResults(...)` / `getLatestResults(...)` APIs below.
 
 ## Reading final results
 
-Final results are MessagePack-encoded into `data/results`. You need a result class on the robot side that matches the field names from Python.
+Final results are MessagePack-encoded into `data/results`. The runtime wraps the payload from `setResults` in a per-frame envelope, so the entry contains `sequence`, `timestamp`, and `data` rather than only your result object. You need a result class on the robot side that matches the field names from Python.
 
 ### Define the result class
 
@@ -100,31 +100,34 @@ Field names must match the serialized names exactly. In Java, use `@JsonProperty
 
 ### Decode the bytes
 
+Use `getAllUnreadResults` with a reusable `SynapsePipelineType` (defined below). SynapseLib unwraps the envelope and decodes every payload:
+
 {% tabs %}
 {% tab title="Java" %}
-Use `getResults` with a reusable `SynapsePipelineType` (defined below):
-
 ```java
-import java.util.Optional;
+import java.util.List;
 import synapse.SynapseCamera;
+import synapse.SynapseCamera.FrameResult;
 
-public Optional<MyPipelineResult> readResults(SynapseCamera camera) {
-  return camera.getResults(kMyPipeline);
+public List<FrameResult<MyPipelineResult>> readResults(SynapseCamera camera) {
+  return camera.getAllUnreadResults(kMyPipeline);
 }
 ```
 
-If you need the raw bytes, read `<camera>/data/results` from an explicit NetworkTables table and pass them to `deserializeResults`.
+If you only need the newest value, use `camera.getResults(kMyPipeline)` instead. If you need the raw bytes, read `<camera>/data/results` from an explicit NetworkTables table and pass them to `deserializeResults`; it accepts both the envelope and the legacy raw payload.
 {% endtab %}
 
 {% tab title="Python" %}
 ```python
-from synapselib import SynapseCamera, SynapsePipelineType
+from synapselib import FrameResult, SynapseCamera, SynapsePipelineType
 
 kMyPipeline = SynapsePipelineType(MyPipelineResult, "MyPipeline")
 
-def read_results(camera: SynapseCamera):
-    return camera.getLatestResults(kMyPipeline)
+def read_results(camera: SynapseCamera) -> list[FrameResult[MyPipelineResult]]:
+    return camera.getAllUnreadResults(kMyPipeline)
 ```
+
+If you only need the newest value, use `camera.getLatestResults(kMyPipeline)` instead.
 {% endtab %}
 {% endtabs %}
 
@@ -160,15 +163,15 @@ The type string should match the pipeline type shown in the dashboard. For a cla
 
 ## Matching the pipeline
 
-`getResults` reads whatever is currently in `data/results`. If the camera switches to another pipeline, the bytes may belong to a different result class.
-
-Check the active pipeline type first:
+`getResults` reads the latest value and `getAllUnreadResults` drains the queue; neither checks which pipeline produced the bytes. If the camera switches to another pipeline, queued frames may belong to a different result class. Check the active pipeline type first, and discard queued frames that arrived before the switch if they do not decode:
 
 {% tabs %}
 {% tab title="Java" %}
 ```java
 if ("MyPipeline".equals(camera.getPipelineType())) {
-  Optional<MyPipelineResult> result = camera.getResults(kMyPipeline);
+  for (var frame : camera.getAllUnreadResults(kMyPipeline)) {
+    frame.data.ifPresent(this::useResult);
+  }
 }
 ```
 {% endtab %}
@@ -176,10 +179,14 @@ if ("MyPipeline".equals(camera.getPipelineType())) {
 {% tab title="Python" %}
 ```python
 if camera.getPipelineType() == "MyPipeline":
-    result = camera.getLatestResults(kMyPipeline)
+    for frame in camera.getAllUnreadResults(kMyPipeline):
+        if frame.data is not None:
+            self.use_result(frame.data)
 ```
 {% endtab %}
 {% endtabs %}
+
+The pipeline type string is published continuously, so a short race after switching is still possible. If a frame does not decode as your result class, SynapseLib leaves its data empty instead of raising.
 
 ## Nested results
 
@@ -225,43 +232,27 @@ Python's deserializer recursively converts nested dataclasses, lists, dictionari
 
 ## Listening for changes
 
-Polling once per robot loop is usually enough and is the simplest approach:
+Poll the unread queue once per robot loop. This processes every frame that arrived since the previous loop, even when the camera runs faster than robot code:
 
 ```java
-NetworkTable data = NetworkTableInstance.getDefault()
-    .getTable("Synapse")
-    .getSubTable("camera0")
-    .getSubTable("data");
-
 @Override
 public void robotPeriodic() {
-  boolean hasResults = data.getEntry("hasResults").getBoolean(false);
-
-  if (hasResults) {
-    camera.getResults(kMyPipeline).ifPresent(this::useResult);
+  for (var frame : camera.getAllUnreadResults(kMyPipeline)) {
+    frame.data.ifPresent(this::useResult);
   }
 }
 ```
 
 ```python
-from ntcore import NetworkTableInstance
-
-data = (
-    NetworkTableInstance.getDefault()
-    .getTable("Synapse")
-    .getSubTable("camera0")
-    .getSubTable("data")
-)
-
 def robotPeriodic(self):
-    has_results = data.getEntry("hasResults").getBoolean(False)
-    if has_results:
-        result = camera.getLatestResults(kMyPipeline)
-        if result is not None:
-            self.use_result(result)
+    for frame in camera.getAllUnreadResults(kMyPipeline):
+        if frame.data is not None:
+            self.use_result(frame.data)
 ```
 
-For lower latency, register a NetworkTables listener on the `data` table and process values in the callback. Keep the callback short and avoid blocking work.
+Custom pipelines do not have to publish `hasResults`; the queue itself tells you whether a frame arrived. Frames with no detections still appear with empty data, so you can use them to clear a stale target.
+
+If you read `data/results` directly instead of using SynapseLib, remember that NetworkTables keeps only the latest raw value. Use a queued subscriber, or accept that fast frames can be missed.
 
 ## Naming checklist
 

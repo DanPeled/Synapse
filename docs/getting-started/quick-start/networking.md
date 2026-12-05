@@ -9,8 +9,8 @@ The coprocessor needs to be on the same network as your robot controller, your d
 
 ## Physical connection
 
-{% hint style="danger" %}
-When using a Synapse coprocessor off robot, plug it into a physical router or radio, then connect your laptop to the same network. Some devices support USB "gadget mode" for sharing internet, but this is not guaranteed to work on every board.
+{% hint style="tip" %}
+When using a Synapse coprocessor off robot, the simplest option is a direct USB connection: on supported boards the device appears as a USB Ethernet adapter, so you can reach the dashboard, SSH, and file transfer without a router. If your board does not support USB gadget mode, plug it into a physical router or radio, then connect your laptop to the same network.
 {% endhint %}
 
 {% tabs fullWidth="true" %}
@@ -47,6 +47,30 @@ Camera streams use **HTTP**, not HTTPS. If the stream does not load, check that 
 
 The runtime also publishes its dashboard address to NetworkTables under the `web_ui` key, so robot code or a dashboard can discover it.
 
+## Direct USB connection
+
+Images include a USB gadget service that runs on boards with a USB **device-mode** controller. Plug a USB data cable from your computer into the board's device-mode port and the coprocessor presents a composite USB device:
+
+- **USB Ethernet** for SSH, deploy, the dashboard, and camera streams. The board uses an IPv4 **link-local** address (`169.254.x.x`), which Windows, macOS, and Linux assign automatically. You do not need to configure a static IP on your laptop.
+- **USB mass storage** with a small FAT volume containing connection details and a drop folder for file transfer.
+
+Supported boards include:
+
+| Board family | Examples |
+| --- | --- |
+| Raspberry Pi | Pi 4, Pi Zero 2 W |
+| RK3588 | Orange Pi 5, Radxa Rock 5B |
+
+{% hint style="info" %}
+Boards without a USB device-mode controller, such as most x86_64 mini PCs, skip the gadget service and continue to work over ordinary Ethernet.
+{% endhint %}
+
+The device derives a stable link-local address from its board serial, so the address stays the same across reboots. Discovery also works over the USB link: `python -m synapse_installer device add` and Synapse Manager broadcast on every host interface, and the device answers on the interface the ping arrived on. That means you can add and deploy to a USB-connected device without any router networking.
+
+{% hint style="warning" %}
+Use the port labeled as USB device/OTG, not a host USB port. A charge-only cable will power the board but will not create the network or storage interface.
+{% endhint %}
+
 ## Finding the device IP
 
 On the device:
@@ -61,7 +85,9 @@ Or from your development computer, try the hostname you configured:
 ping <hostname>.local
 ```
 
-Synapse Manager and `python -m synapse_installer device add` also discover devices automatically over UDP port `45454`. Discovery uses a broadcast, so the device must be on the same subnet. See [Synapse Manager](../../usage/project-management/synapse-manager.md) and [Project Management](../../usage/project-management/README.md#add-or-remove-devices).
+On a USB connection, look for the new network interface and use its `169.254.x.x` address. See [Direct USB connection](#direct-usb-connection).
+
+Synapse Manager and `python -m synapse_installer device add` also discover devices automatically over UDP port `45454`. Discovery broadcasts on every host interface, so it finds devices over Ethernet, Wi-Fi, or a direct USB link. See [Synapse Manager](../../usage/project-management/synapse-manager.md) and [Project Management](../../usage/project-management/README.md#add-or-remove-devices).
 
 ## Configuring the device network
 

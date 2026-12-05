@@ -37,6 +37,19 @@ The setting must match the physical tags. A `tag36h11` detector cannot read `tag
 
 ***
 
+### Field Map File
+
+**Type:** File path\
+**Default:** `deploy/fmap.json`
+
+JSON field map used for tag poses and camera pose estimation.
+
+The path is relative to the project root. New projects are created with an example `deploy/fmap.json`, so the default is valid immediately. Change this setting to use a different field map file; the pipeline reloads it when the value changes without restarting the runtime.
+
+If the file is missing or cannot be parsed, the pipeline logs a warning and uses an empty field map. Tags are still detected and drawn, but they are not used for pose estimation and `cameraEstimate_fieldSpace` is `null`.
+
+***
+
 ## Detection
 
 These settings control the **NAPA** AprilTag detector (`napa-vision==0.5.1`). NAPA performs detection only; pose estimation is handled separately by the pipeline's OpenCV `solvePnPGeneric` step. Changing `tag_family` or any of these detection settings rebuilds the native detector, so avoid toggling them repeatedly while the pipeline is running.

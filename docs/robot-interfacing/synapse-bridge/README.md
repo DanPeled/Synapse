@@ -9,7 +9,7 @@ SynapseLib is the library your robot code uses to talk to Synapse. It hides the 
 
 With SynapseLib you can:
 
-- Read the latest pipeline results.
+- Read every unread frame result, or the latest one.
 - Check which pipeline is running.
 - Read recording status and latency.
 - Change the active pipeline.

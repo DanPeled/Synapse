@@ -9,10 +9,10 @@ Synapse gives every pipeline two ways to publish data:
 
 | Kind | Method | Encoding | Read by |
 | --- | --- | --- | --- |
-| **Final results** | `self.setResults(result)` | MessagePack bytes | `SynapseCamera.getResults(...)` / `getLatestResults(...)` |
+| **Final results** | `self.setResults(result)` | MessagePack envelope (`sequence`, `timestamp`, `data`) | `getAllUnreadResults(...)` / `getResults(...)` / `getLatestResults(...)` |
 | **Auxiliary values** | `self.setDataValue(key, value)` | Native NetworkTables value | `data/<key>` entry |
 
-Final results are the structured output of your pipeline. Auxiliary values are small extras such as a detection count, a flag, or a debug number.
+Final results are the structured output of your pipeline. The runtime wraps each one in a per-frame envelope so robot code can process every frame in order. Auxiliary values are small extras such as a detection count, a flag, or a debug number.
 
 {% hint style="info" %}
 This page covers **sending** results. To read them in robot code, see [Custom Pipeline Data](../../robot-interfacing/synapse-bridge/custom-pipeline-data.md).
@@ -71,7 +71,19 @@ class MyPipeline(Pipeline):
 <networktable>/<camera>/data/results
 ```
 
-To clear the result, pass `None`:
+The runtime does not publish your object by itself. It wraps every call in a per-frame envelope:
+
+```text
+{ "sequence": <int>, "timestamp": <capture seconds>, "data": <your result> }
+```
+
+- **`sequence`** — a per-camera frame counter that increases for every processed frame.
+- **`timestamp`** — the **capture time** of the frame, not the time `processFrame` ran.
+- **`data`** — your serialized result, or `None` when you call `setResults(None)` or the pipeline found nothing.
+
+The runtime publishes one envelope for every processed frame, even when your pipeline reports no detections. Robot code reads the envelope through SynapseLib, which unwraps it and returns a frame result per call. See [Getting Target Data](../../robot-interfacing/synapse-bridge/getting-target-data.md#reading-results).
+
+To send a frame with no result, pass `None`:
 
 ```python
 self.setResults(None)
@@ -156,7 +168,7 @@ Each value is published to its own entry:
 <networktable>/<camera>/data/<key>
 ```
 
-The dashboard shows auxiliary values in a table below the camera stream.
+The dashboard shows auxiliary values in the results panel table.
 
 ### Supported auxiliary types
 
@@ -193,22 +205,25 @@ The AprilTag pipeline uses both: it publishes the full `ApriltagResult` with `se
 {% tabs %}
 {% tab title="Java" %}
 ```java
-import java.util.Optional;
+import java.util.List;
 import synapse.SynapseCamera;
+import synapse.SynapseCamera.FrameResult;
 import synapse.SynapsePipelineType;
 import synapse.pipelines.apriltag.ApriltagResult;
 
 SynapseCamera camera = new SynapseCamera("camera0", "Synapse");
 
 if (camera.getPipelineType().equals(SynapsePipelineType.kApriltag.typestring)) {
-  Optional<ApriltagResult> results =
-      camera.getResults(SynapsePipelineType.kApriltag);
+  List<FrameResult<ApriltagResult>> frames =
+      camera.getAllUnreadResults(SynapsePipelineType.kApriltag);
 
-  results.ifPresent(r -> {
-    for (var tag : r.tags) {
-      System.out.println("Tag " + tag.tagID + " hamming " + tag.hamming);
-    }
-  });
+  for (FrameResult<ApriltagResult> frame : frames) {
+    frame.data.ifPresent(r -> {
+      for (var tag : r.tags) {
+        System.out.println("Tag " + tag.tagID + " hamming " + tag.hamming);
+      }
+    });
+  }
 }
 ```
 {% endtab %}
@@ -219,14 +234,15 @@ from synapselib import SynapseCamera, SynapsePipelineType
 
 camera = SynapseCamera("camera0", "Synapse")
 
-results = camera.getLatestResults(SynapsePipelineType.kApriltag)
-
-if results is not None:
-    for tag in results.tags:
-        print(f"Tag {tag.tag_id} hamming {tag.hamming}")
+for frame in camera.getAllUnreadResults(SynapsePipelineType.kApriltag):
+    if frame.data is not None:
+        for tag in frame.data.tags:
+            print(f"Tag {tag.tag_id} hamming {tag.hamming}")
 ```
 {% endtab %}
 {% endtabs %}
+
+If you only need the newest value, use `getResults` (Java) or `getLatestResults` (Python) instead. Those read the current entry without draining the unread queue.
 
 ### Custom result types in robot code
 
@@ -234,6 +250,8 @@ if results is not None:
 {% tab title="Java" %}
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
+import java.util.List;
+import synapse.SynapseCamera.FrameResult;
 import synapse.SynapsePipelineType;
 
 public static final SynapsePipelineType<MyPipelineResult> kMyPipeline =
@@ -241,7 +259,7 @@ public static final SynapsePipelineType<MyPipelineResult> kMyPipeline =
         new TypeReference<MyPipelineResult>() {},
         "MyPipeline");
 
-Optional<MyPipelineResult> results = camera.getResults(kMyPipeline);
+List<FrameResult<MyPipelineResult>> frames = camera.getAllUnreadResults(kMyPipeline);
 ```
 {% endtab %}
 
@@ -259,7 +277,7 @@ class MyPipelineResult:
 kMyPipeline = SynapsePipelineType(MyPipelineResult, "MyPipeline")
 camera = SynapseCamera("camera0", "Synapse")
 
-results = camera.getLatestResults(kMyPipeline)
+frames = camera.getAllUnreadResults(kMyPipeline)
 ```
 {% endtab %}
 {% endtabs %}

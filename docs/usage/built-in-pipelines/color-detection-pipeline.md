@@ -135,13 +135,13 @@ Disabling it reduces bandwidth and UI clutter when you only care about one targe
 
 ## Results
 
-The pipeline publishes final results to `<camera>/data/results` as MessagePack.
+The pipeline publishes final results to `<camera>/data/results` as MessagePack. The entry is a per-frame envelope; its `data` field holds the color result.
 
-The decoded result contains:
+The decoded color result contains:
 
 | Key | Type | Description |
 | --- | --- | --- |
-| `timestamp` | float | Time the frame was processed, in seconds |
+| `timestamp` | float | Capture time of the frame, in seconds |
 | `detections` | array | All published detections |
 | `main_detection` | object or null | The selected detection |
 | `detections[].bbox` | `[x, y, w, h]` | Bounding box in pixels |
@@ -149,6 +149,8 @@ The decoded result contains:
 | `detections[].area` | float | Contour area in square pixels |
 
 The origin `(0, 0)` is the top-left corner of the image.
+
+Frames with no detections still publish an envelope, but `data` may be `null`. Use `getAllUnreadResults(...)` to read every frame, or `getResults(...)` / `getLatestResults(...)` for only the newest value. See [Getting Target Data](../../robot-interfacing/synapse-bridge/getting-target-data.md#reading-results).
 
 ### Java
 

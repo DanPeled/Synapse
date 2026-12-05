@@ -275,9 +275,9 @@ Every pipeline also exposes the camera's hardware settings through `CameraSettin
 | `sharpness` | Driver range | Camera-defined |
 | `gain` | Driver range | Camera-defined |
 | `orientation` | `0`, `90`, `180`, `270` | `0` |
-| `resolution` | Supported modes | `1920x1080` |
+| `resolution` | Supported modes | Closest supported mode to `1920x1080` |
 
-The available range and supported resolutions come from the camera driver, so they differ between cameras. Additional driver properties may appear automatically. Synapse filters out noisy or internal properties such as `raw`, `backlight`, `gamma`, and `exposure_dynamic_framerate`.
+The available range and supported resolutions come from the camera driver, so they differ between cameras. The resolution list contains only modes the camera reports as supported, and the default is the supported mode closest to `1920x1080` rather than a hard-coded value that a given camera might not accept. Additional driver properties may appear automatically. Synapse filters out noisy or internal properties such as `raw`, `backlight`, `gamma`, and `exposure_dynamic_framerate`.
 
 Read them with:
 

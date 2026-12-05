@@ -19,6 +19,9 @@ SynapseCamera camera = new SynapseCamera("camera0");
 
 // Or specify the root table explicitly
 SynapseCamera camera = new SynapseCamera("camera0", "Synapse");
+
+// Or change how many unread frame results are buffered
+SynapseCamera camera = new SynapseCamera("camera0", "Synapse", 40);
 ```
 {% endtab %}
 
@@ -31,6 +34,9 @@ camera = SynapseCamera("camera0")
 
 # Or specify the root table explicitly
 camera = SynapseCamera("camera0", "Synapse")
+
+# Or change how many unread frame results are buffered
+camera = SynapseCamera("camera0", "Synapse", resultsQueueCapacity=40)
 ```
 {% endtab %}
 {% endtabs %}
@@ -39,6 +45,7 @@ camera = SynapseCamera("camera0", "Synapse")
 | --- | --- |
 | `cameraName` | The camera nickname from the Synapse dashboard |
 | `coprocessorName` | The NetworkTables root table. Defaults to `Synapse` |
+| `resultsQueueCapacity` | Maximum number of unread frame results buffered by NetworkTables. Defaults to `20` |
 
 The camera name is the subtable name, so a mismatch means no data. You can verify it in the dashboard's Camera page.
 
@@ -67,21 +74,29 @@ For a custom pipeline, the string is its pipeline type name, such as `MyPipeline
 
 ## Reading results
 
-Java reads the latest published result with `getResults(pipelineType)`. Python provides the convenience method `getLatestResults(pipelineType)`, which reads `data/results` and decodes it for you.
+The runtime publishes one result for every processed frame, including frames where the pipeline found nothing. Each result is wrapped in an envelope with a sequence number, a capture timestamp, and the pipeline payload. SynapseLib keeps a bounded NetworkTables queue so robot code can read every frame instead of only the newest one.
+
+Use `getAllUnreadResults(pipelineType)` to drain every frame received since the previous call:
 
 {% tabs %}
 {% tab title="Java" %}
 ```java
-import java.util.Optional;
+import java.util.List;
+import synapse.SynapseCamera.FrameResult;
 import synapse.SynapsePipelineType;
 import synapse.pipelines.apriltag.ApriltagResult;
 
-Optional<ApriltagResult> results =
-    camera.getResults(SynapsePipelineType.kApriltag);
+List<FrameResult<ApriltagResult>> frames =
+    camera.getAllUnreadResults(SynapsePipelineType.kApriltag);
 
-if (results.isPresent()) {
-  ApriltagResult result = results.get();
-  System.out.println("Tags: " + result.tags.length);
+for (FrameResult<ApriltagResult> frame : frames) {
+  if (frame.data.isPresent()) {
+    ApriltagResult result = frame.data.get();
+    System.out.println(
+        "seq " + frame.sequence
+            + " t " + frame.timestampSeconds
+            + " tags " + result.tags.length);
+  }
 }
 ```
 {% endtab %}
@@ -90,6 +105,43 @@ if (results.isPresent()) {
 ```python
 from synapselib import SynapsePipelineType
 
+frames = camera.getAllUnreadResults(SynapsePipelineType.kApriltag)
+
+for frame in frames:
+    if frame.data is not None:
+        print(frame.sequence, frame.timestamp, len(frame.data.tags))
+```
+{% endtab %}
+{% endtabs %}
+
+Each frame result has the same metadata:
+
+| Field | Java | Python | Meaning |
+| --- | --- | --- | --- |
+| Sequence | `frame.sequence` | `frame.sequence` | Monotonic frame counter for this camera. Use it to detect gaps |
+| Timestamp | `frame.timestampSeconds` | `frame.timestamp` | Capture time of the frame, in seconds |
+| Data | `frame.data` (`Optional<T>`) | `frame.data` (result or `None`) | Decoded pipeline result, or empty for a no-detection frame |
+
+The **timestamp is the capture time**, not the time processing started. Use it when fusing vision with odometry or when measuring vision latency.
+
+### Latest result only
+
+If you only care about the newest value, read it without consuming the queue:
+
+{% tabs %}
+{% tab title="Java" %}
+```java
+import java.util.Optional;
+
+Optional<ApriltagResult> results =
+    camera.getResults(SynapsePipelineType.kApriltag);
+
+results.ifPresent(result -> System.out.println("Tags: " + result.tags.length));
+```
+{% endtab %}
+
+{% tab title="Python" %}
+```python
 results = camera.getLatestResults(SynapsePipelineType.kApriltag)
 
 if results is not None:
@@ -98,10 +150,38 @@ if results is not None:
 {% endtab %}
 {% endtabs %}
 
-Java returns an `Optional<T>` that is empty when no bytes have been published. Python returns the decoded result, or `None` when no result is available.
+Java returns an `Optional<T>` that is empty when no result has been published. Python returns the decoded result, or `None` when no result is available. Reading the latest value does not drain the unread queue, so a later `getAllUnreadResults` still returns the frames.
+
+### Queue capacity and dropped frames
+
+Unread results are buffered by NetworkTables. If robot code falls behind, for example because the camera runs faster than the robot loop, old frames are dropped. The default capacity is `20`; pass a different `resultsQueueCapacity` to the constructor if your loop needs more.
+
+Sequence gaps let SynapseLib count frames it never saw. These counts are inferred from the gap between consecutive `sequence` values, so they only update when you read the queue:
+
+{% tabs %}
+{% tab title="Java" %}
+```java
+long dropped = camera.getDroppedResultsCount();
+int capacity = camera.getResultsQueueCapacity();
+
+// Reset the counter after logging it if that is useful for your dashboard.
+camera.resetDroppedResultsCount();
+```
+{% endtab %}
+
+{% tab title="Python" %}
+```python
+dropped = camera.getDroppedResultsCount()
+capacity = camera.getResultsQueueCapacity()
+
+# Reset the counter after logging it if that is useful for your dashboard.
+camera.resetDroppedResultsCount()
+```
+{% endtab %}
+{% endtabs %}
 
 {% hint style="info" %}
-Python still exposes `getResults(resultType, data)` if you already have raw MessagePack bytes. `getLatestResults(pipelineType)` is the shorter form for reading and decoding the current entry.
+Python still exposes `getResults(resultType, data)` if you already have raw MessagePack bytes. It accepts both the current envelope format and the legacy raw payload. Java's `deserializeResults` does the same.
 {% endhint %}
 
 ## AprilTag results
@@ -159,7 +239,7 @@ Python still exposes `getResults(resultType, data)` if you already have raw Mess
 
 ### Example: aim at a tag
 
-This mirrors the `aimAtTarget` example. It reads the tag's horizontal screen position and turns toward it.
+This mirrors the `aimAtTarget` example. It drains the unread queue, keeps the newest frame that contains a decoded result, and turns toward the tag's horizontal screen position.
 
 {% tabs %}
 {% tab title="Java" %}
@@ -168,10 +248,17 @@ int targetTagId = 1;
 double turn = 0.0;
 
 if (camera.getPipelineType().equals(SynapsePipelineType.kApriltag.typestring)) {
-  var results = camera.getResults(SynapsePipelineType.kApriltag);
+  var frames = camera.getAllUnreadResults(SynapsePipelineType.kApriltag);
 
-  if (results.isPresent()) {
-    for (var tag : results.get().tags) {
+  ApriltagResult latest = null;
+  for (var frame : frames) {
+    if (frame.data.isPresent()) {
+      latest = frame.data.get();
+    }
+  }
+
+  if (latest != null) {
+    for (var tag : latest.tags) {
       if (tag.tagID != targetTagId) {
         continue;
       }
@@ -197,10 +284,13 @@ target_tag_id = 1
 turn = 0.0
 
 if camera.getPipelineType() == SynapsePipelineType.kApriltag.typestring:
-    results = camera.getLatestResults(SynapsePipelineType.kApriltag)
+    latest = None
+    for frame in camera.getAllUnreadResults(SynapsePipelineType.kApriltag):
+        if frame.data is not None:
+            latest = frame.data
 
-    if results is not None:
-        for tag in results.tags:
+    if latest is not None:
+        for tag in latest.tags:
             if tag.tag_id != target_tag_id:
                 continue
 
@@ -224,7 +314,7 @@ if camera.getPipelineType() == SynapsePipelineType.kApriltag.typestring:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `timestamp` | `float` | Frame timestamp in seconds |
+| `timestamp` | `float` | Capture time of the frame, in seconds |
 | `detections` | `ColorDetection[]` | All detected regions |
 | `main_detection` | `ColorDetection` | Best detection, or `null` |
 
@@ -242,7 +332,7 @@ if camera.getPipelineType() == SynapsePipelineType.kApriltag.typestring:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `timestamp` | `float` | Frame timestamp in seconds |
+| `timestamp` | `float` | Capture time of the frame, in seconds |
 | `detections` | `list[ColorDetection]` | All detected regions |
 | `main_detection` | `ColorDetection or None` | Best detection |
 

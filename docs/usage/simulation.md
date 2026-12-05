@@ -155,7 +155,7 @@ The simulation caps rendering at 120 FPS. It is bounded by the GPU, Chrome, and 
 
 ## Limits
 
-- The simulation renders the bundled field model; it does not build the scene from your project's `fmap.json`. The AprilTag pipeline still loads tag poses from `deploy/fmap.json`, so add a field map to the project before using AprilTag detection. See [AprilTag Pipeline](built-in-pipelines/apriltag-pipeline/README.md#2-a-field-map).
+- The simulation renders the bundled field model; it does not build the scene from your project's field map. The AprilTag pipeline still loads tag poses from its **Field Map File** setting (default `deploy/fmap.json`), so add a field map to the project before using AprilTag detection. See [AprilTag Pipeline](built-in-pipelines/apriltag-pipeline/README.md#2-a-field-map).
 - Camera noise, motion blur, exposure, and lens distortion are not simulated.
 - Simulated calibration assumes no distortion.
 - Simulation is for development. It is not a substitute for testing on the real robot and field lighting.

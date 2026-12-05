@@ -27,7 +27,7 @@ Synapse/
     ├── captureLatency   double
     ├── processLatency   double
     ├── data/
-    │   ├── results      raw (MessagePack)
+    │   ├── results      raw (MessagePack frame envelope)
     │   └── <key>        any supported value
     └── settings/
         ├── <key>        setting value
@@ -69,7 +69,7 @@ Unsupported metrics report `0`, `-1`, or `0.0` depending on the platform. See th
 | `view_id` | `string` | Dashboard view selector |
 | `captureLatency` | `double` | Time from the camera timestamp until the runtime picks up the frame, in seconds |
 | `processLatency` | `double` | Pipeline processing time in seconds |
-| `data/results` | `raw` | MessagePack-encoded final pipeline result |
+| `data/results` | `raw` | MessagePack frame envelope `{sequence, timestamp, data}` for every processed frame |
 | `data/<key>` | Any | Auxiliary value published with `setDataValue` |
 | `settings/<key>` | Any | Setting value, only when settings publishing is enabled |
 
@@ -126,15 +126,27 @@ Always pass a default. Before the runtime publishes a key, the entry exists but 
 
 ## Reading final results
 
-`data/results` is a `raw` entry containing MessagePack bytes. Decode it with the result class:
+`data/results` is a `raw` entry. Every processed frame publishes one MessagePack **envelope** with three keys:
 
-When the AprilTag pipeline has no tags, it sets `data/hasResults` to `false` and clears `data/results` to an empty raw value. Treat empty bytes as “no result,” not as an empty result object.
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `sequence` | `int` | Per-camera frame counter. It increases for every processed frame, so gaps mean frames were dropped |
+| `timestamp` | `float` | Frame **capture time**, in seconds |
+| `data` | any or `null` | The pipeline payload, or `null` for a frame with no result |
+
+The runtime publishes an envelope for every frame, including frames where the pipeline found nothing. A frame with no detections has `data: null`; it is not an empty result object, and `data/results` is not cleared.
+
+NetworkTables stores only the latest value per topic. To read every frame, use a queued subscriber or SynapseLib, which subscribes with a queue. Reading the entry with `getRaw` gives you the newest envelope only.
+
+`camera.getResults(...)` (Java) and `getLatestResults(...)` (Python) decode the newest envelope and return its `data` payload. `getAllUnreadResults(...)` drains the queued envelopes and returns a frame result with `sequence`, `timestamp`, and decoded `data` for each one.
+
+To decode an envelope by hand:
 
 {% tabs %}
 {% tab title="Java" %}
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
-import synapse.pipelines.apriltag.ApriltagResult;
+import java.util.Map;
 
 byte[] raw = camera
     .getSubTable("data")
@@ -142,13 +154,19 @@ byte[] raw = camera
     .getRaw(new byte[0]);
 
 if (raw.length > 0) {
-  ApriltagResult result = new com.fasterxml.jackson.databind.ObjectMapper(
-          new org.msgpack.jackson.dataformat.MessagePackFactory())
-      .readValue(raw, new TypeReference<ApriltagResult>() {});
+  var mapper = new com.fasterxml.jackson.databind.ObjectMapper(
+      new org.msgpack.jackson.dataformat.MessagePackFactory());
+
+  Map<String, Object> envelope = mapper.readValue(
+      raw, new TypeReference<Map<String, Object>>() {});
+
+  long sequence = ((Number) envelope.get("sequence")).longValue();
+  double timestamp = ((Number) envelope.get("timestamp")).doubleValue();
+  Object payload = envelope.get("data"); // null when there was no result
 }
 ```
 
-In practice, use `camera.getResults(SynapsePipelineType.kApriltag)` or [SynapseLib](../robot-interfacing/synapse-bridge/getting-target-data.md) rather than decoding by hand.
+In practice, use `camera.getResults(...)` or `camera.getAllUnreadResults(...)` rather than decoding by hand.
 {% endtab %}
 
 {% tab title="Python" %}
@@ -157,10 +175,19 @@ import msgpack
 
 raw = camera.getSubTable("data").getEntry("results").getRaw(b"")
 if raw:
-    result = msgpack.loads(raw, raw=False)
+    envelope = msgpack.loads(raw, raw=False)
+    sequence = envelope["sequence"]
+    timestamp = envelope["timestamp"]  # capture time, in seconds
+    payload = envelope["data"]         # None when there was no result
 ```
+
+In practice, use `camera.getLatestResults(...)` or `camera.getAllUnreadResults(...)` rather than decoding by hand.
 {% endtab %}
 {% endtabs %}
+
+{% hint style="info" %}
+Older raw payloads without an envelope still decode through SynapseLib. The libraries detect whether the MessagePack value has `sequence`/`timestamp`/`data` keys and fall back to treating the whole value as the result.
+{% endhint %}
 
 {% hint style="info" %}
 MessagePack fields that could not be computed may be `null`. In AprilTag results, `cameraEstimate_fieldSpace` is `null` when field-pose publishing is disabled or no pose estimate is available, and `reprojection_error` is `0.0` in that case. Decode those fields as optional and check them before converting to a WPILib pose. Other pipelines may also publish nullable fields, such as object-detection `position3D`.
@@ -187,7 +214,8 @@ The dashboard and NetworkTables can both change settings. If you write settings 
 | Task | Raw NetworkTables | SynapseLib |
 | --- | --- | --- |
 | Read a quick flag | Fine | Fine |
-| Decode AprilTag results | Error-prone | `getResults(...)` |
+| Decode AprilTag results | Error-prone | `getResults(...)` / `getAllUnreadResults(...)` |
+| Read every frame | Queued subscriber required | `getAllUnreadResults(...)` |
 | Read latency | Fine | `getProcessLatency()` |
 | Change a pipeline | Fine | `setPipeline(...)` |
 | Type-safe settings | Manual typing | `getSetting(Setting<T>)` |

@@ -26,9 +26,9 @@ For every frame, `ApriltagPipeline`:
 2. Converts the image to grayscale.
 3. Runs the **NAPA** AprilTag detector to find tag corners and IDs.
 4. Filters detections by `tag_filter` before any markers are drawn or poses are estimated.
-5. Looks up each remaining tag's known field pose in `deploy/fmap.json`.
+5. Looks up each remaining tag's known field pose in the configured field map (`deploy/fmap.json` by default).
 6. Uses OpenCV `solvePnPGeneric` with the camera matrix, distortion coefficients, and tag size to estimate the camera pose in field coordinates. A single tag is solved with `SOLVEPNP_IPPE_SQUARE`; multiple tags use `SOLVEPNP_ITERATIVE`, and the solution with the lowest reprojection error is kept.
-7. Draws detection markers for the remaining tags on the output frame.
+7. Draws color-coded detection markers on the output frame.
 8. Publishes results and auxiliary values.
 
 ```mermaid
@@ -58,7 +58,7 @@ See [Camera Calibration](../../../getting-started/quick-start/camera-calibration
 
 ### 2. A field map
 
-The pipeline requires `deploy/fmap.json` from your project. The file lists every tag's field pose:
+The pipeline reads its field map from the **Field Map File** setting (`field_map_file`). The default is `deploy/fmap.json` in your project folder. The file lists every tag's field pose:
 
 ```json
 {
@@ -85,17 +85,17 @@ The pipeline requires `deploy/fmap.json` from your project. The file lists every
 - `rotation.quaternion` is the tag's orientation in field coordinates.
 - `field.length` and `field.width` are in meters.
 
-Place the file at:
+The setting is a file path relative to the project root. The default resolves to:
 
 ```text
 <project>/deploy/fmap.json
 ```
 
-The pipeline loads it when the pipeline is created. If the file is missing, the pipeline raises an error.
-
 {% hint style="tip" %}
-The `examples/synapseproject` folder in the Synapse repository contains a complete field map you can copy as a starting point.
+New projects are created with an example `deploy/fmap.json`, so the default path is valid immediately. Replace it with your season's field map, or point the setting at a different JSON file. The `examples/synapseproject` folder in the Synapse repository also contains a complete field map you can copy.
 {% endhint %}
+
+Change **Field Map File** in the dashboard to use another file. The pipeline reloads the map when the setting changes, so you do not need to restart the runtime. If the file is missing or cannot be parsed, the pipeline logs a warning and uses an empty field map: tags are still detected and drawn, but no field poses are available and the camera pose is `null`.
 
 ### 3. Correct tag size
 
@@ -114,15 +114,17 @@ See [Pipeline Settings](../../built-in-pipelines-1/pipeline-settings.md) for the
 
 ## Results
 
-When the pipeline has detected at least one tag, the runtime publishes:
+The runtime publishes one result per processed frame. Each result is wrapped in an envelope with `sequence`, `timestamp`, and `data`. On frames with no detections, `data` is `null`.
+
+When the pipeline has detected at least one tag, it publishes:
 
 | Data | Where | Description |
 | --- | --- | --- |
 | `hasResults` | `<camera>/data/hasResults` | `true` after the first detection, `false` when tags are lost |
 | `tag_id` | `<camera>/data/tag_id` | ID of the most recently detected tag |
-| `results` | `<camera>/data/results` | MessagePack-encoded final result |
+| `results` | `<camera>/data/results` | MessagePack frame envelope; `data` holds the final result |
 
-The final result contains:
+The result payload contains:
 
 | Key | Type | Description |
 | --- | --- | --- |
@@ -137,6 +139,18 @@ In Java, `ApriltagResult.cameraEstimate_fieldSpace3d()` converts the pose array 
 
 Read them from robot code with [SynapseLib](../../../robot-interfacing/synapse-bridge/getting-target-data.md), or inspect them in the dashboard's **Results** panel.
 
+### Overlay colors
+
+The annotated stream color-codes each detection so you can see whether it is usable for pose estimation:
+
+| Color | Meaning |
+| --- | --- |
+| **Green border** | Tag is in the field map, so it is eligible for pose estimation |
+| **Red border** | Tag was detected but excluded by `tag_filter`, or is missing from the field map |
+| **Blue ID** | The tag's ID, drawn on every detection |
+
+Use the overlay to confirm that the tags you expect are actually usable. A red border on a tag you need usually means the field map is missing that ID or `tag_filter` excludes it.
+
 ## Coordinate systems
 
 - **Field space** — WPILib field coordinates, origin at the field's corner, meters.
@@ -150,8 +164,8 @@ The camera is not the robot. To get the robot pose, apply the robot-to-camera tr
 - **Disabling `publish_camera_field_pose` skips pose estimation.** The result still contains `tags`, but `cameraEstimate_fieldSpace` is `null` (`None` in Python) and `reprojection_error` is `0.0`. It no longer causes a serialization error.
 - **Changing `tag_family` or any NAPA detection setting rebuilds the native detector.** Expect a brief rebuild when editing these values from the dashboard; avoid toggling them repeatedly.
 - **`publish_tag_pose_3d` and `verbosity` are defined but not currently used** by the result serializer. No published values change when you edit them.
-- **Tags not in `fmap.json` are ignored** with a warning, and are excluded from the published `tags` list.
-- **Results are cleared** when no tags remain after `tag_filter` is applied.
+- **Tags not in the field map are ignored** with a warning. They are drawn with a red border and excluded from the published `tags` list.
+- **No-detection frames publish an empty envelope.** Rather than clearing `data/results`, the runtime publishes `{sequence, timestamp, data: null}`. Use `sequence` to tell frames apart and `data` to detect whether anything was found.
 
 ## Tuning
 

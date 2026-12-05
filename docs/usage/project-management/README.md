@@ -29,7 +29,7 @@ Manual setup asks for:
 - The device **IP address**.
 - The SSH **password**.
 
-Automatic setup sends a UDP discovery ping on port `45454` and lists the devices whose runtime answers. It asks you to confirm each device and enter its SSH password. The nickname defaults to the name the runtime reports. The runtime must already be running, and your computer must be on the same subnet as the device.
+Automatic setup sends a UDP discovery ping on port `45454` and lists the devices whose runtime answers. It asks you to confirm each device and enter its SSH password. The nickname defaults to the name the runtime reports. The runtime must already be running, and your computer must be on the same subnet as the device, or connected over USB on a board that supports USB gadget mode.
 
 You can skip this and add devices later.
 
@@ -43,10 +43,11 @@ You can skip this and add devices later.
 ├── pipelines/
 │   └── (your custom pipelines)
 └── deploy/
+    ├── fmap.json          # example AprilTag field map
     └── readme.md
 ```
 
-The `config/` folder is created by the runtime on first start, not by `create`.
+The `deploy/fmap.json` file is an example field map so the AprilTag pipeline's default **Field Map File** setting works out of the box. Replace it with your season's map. The `config/` folder is created by the runtime on first start, not by `create`.
 
 ### `main.py`
 
@@ -116,6 +117,8 @@ python -m synapse_installer device remove <nickname>
 ```
 
 `device add` offers the same manual and automatic choices as project creation. `device list` prints each configured nickname and address. `device remove` asks for confirmation before deleting the entry.
+
+Automatic discovery works over USB too. On a board with USB gadget mode, the runtime answers discovery on the link-local USB interface, so you can add a directly connected device without any network setup.
 
 You can also edit the `deploy` section of `.synapseproject` directly. Each entry must contain `hostname` (the SSH username), `ip`, and `password`. The installer rejects entries with missing fields, whitespace in the hostname, or an invalid IP address.
 
@@ -209,7 +212,7 @@ See [Custom Pipelines](../custom-pipelines/README.md).
 
 Files in this folder are uploaded to the coprocessor and are available to your pipeline at runtime. Common uses:
 
-- AprilTag field maps (`fmap.json`).
+- AprilTag field maps (`fmap.json`). New projects include an example file at `deploy/fmap.json`, and the AprilTag **Field Map File** setting defaults to it.
 - Model files (`.onnx`, `.tflite`).
 - Lookup tables and calibration files.
 

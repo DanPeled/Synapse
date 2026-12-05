@@ -49,6 +49,10 @@ Do not power the coprocessor from the robot controller's 5V rail. It cannot supp
 
 For bench testing, a wall power brick or a USB-C cable from your computer is enough.
 
+{% hint style="tip" %}
+On boards with USB device mode, a single USB data cable can both power the board and provide a network connection to your computer. Use a port that supplies enough current, and see [Networking](networking.md#direct-usb-connection).
+{% endhint %}
+
 {% hint style="warning" %}
 Make sure the power supply can provide the device's rated current. Undervolting causes random reboots, Wi-Fi drops, and camera failures that look like software bugs.
 {% endhint %}

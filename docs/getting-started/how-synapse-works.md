@@ -75,7 +75,7 @@ my-synapse-project/
 ├── pyproject.toml         # project metadata
 ├── pipelines/             # your custom pipeline files
 ├── deploy/                # extra files copied to the coprocessor
-│   └── fmap.json          # AprilTag field map (required by ApriltagPipeline)
+│   └── fmap.json          # AprilTag field map (seeded by the installer; path set by field_map_file)
 └── config/                # created by the runtime
     ├── settings.yml
     └── camera_0/
@@ -95,7 +95,7 @@ The previous deployment is kept at `~/.synapse-backup-<timestamp>-<pid>` on the 
 
 The `config/` folder is created by the runtime the first time it starts, not by the project creation command.
 
-The AprilTag pipeline loads `deploy/fmap.json` when it starts, so that field map must be present for the pipeline to run.
+New projects are seeded with an example `deploy/fmap.json`. The AprilTag pipeline reads the file selected by its **Field Map File** setting (`field_map_file`), which defaults to that path. If the file is missing, the pipeline logs a warning and runs without field poses rather than failing to start.
 
 ## Pipelines
 
@@ -135,10 +135,10 @@ There are two kinds of results:
 
 | Kind | How it is sent | Where to read it |
 | --- | --- | --- |
-| **Final results** | MessagePack-encoded bytes under `<camera>/data/results` | `SynapseCamera.getResults(...)` |
+| **Final results** | MessagePack frame envelope (`sequence`, `timestamp`, `data`) under `<camera>/data/results` | `SynapseCamera.getAllUnreadResults(...)` for every frame, or `getResults(...)` / `getLatestResults(...)` for the newest |
 | **Auxiliary values** | Plain primitive values under `<camera>/data/<key>` | The `<camera>/data` table in NetworkTables, or the UI |
 
-Final results are compact and typed. Auxiliary values are human-readable in NetworkTables and useful for debugging.
+Final results are compact and typed. Every processed frame produces an envelope, including frames with no detections; those have an empty `data` payload. Auxiliary values are human-readable in NetworkTables and useful for debugging.
 
 ## Robot code
 
@@ -146,7 +146,12 @@ Robot code never talks to the runtime directly. It talks to NetworkTables throug
 
 ```java
 SynapseCamera camera = new SynapseCamera("camera0", "Synapse");
-Optional<ApriltagResult> result = camera.getResults(SynapsePipelineType.kApriltag);
+
+for (var frame : camera.getAllUnreadResults(SynapsePipelineType.kApriltag)) {
+  frame.data.ifPresent(result -> {
+    // frame.sequence and frame.timestamp describe the frame
+  });
+}
 ```
 
 SynapseLib also lets you change settings and read latency values. See [SynapseLib](../robot-interfacing/synapse-bridge/README.md).

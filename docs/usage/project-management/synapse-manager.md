@@ -26,10 +26,10 @@ The app is built with Tauri and does not require a separate runtime.
 ## Discover devices
 
 1. Open Synapse Manager.
-2. Make sure your computer and the coprocessor are on the same network.
+2. Make sure your computer and the coprocessor are on the same network, or connected directly over USB on a board that supports USB gadget mode.
 3. Press **Find Devices** or wait for the automatic scan.
 
-The app sends a UDP discovery ping to port `45454` every five seconds. Devices running the Synapse runtime respond with:
+The app sends a UDP discovery ping to port `45454` every five seconds on every host interface. Devices running the Synapse runtime respond with:
 
 - Hostname
 - IP address
@@ -38,6 +38,8 @@ The app sends a UDP discovery ping to port `45454` every five seconds. Devices r
 - Runtime version
 - SSH username
 
+On a USB-connected device, the runtime answers on the USB link-local interface, so the device appears with its `169.254.x.x` address without any router or network configuration. Watch for new network interfaces when you plug in the USB cable.
+
 The table shows the **nickname** and **address** for each device. The installer's `device add` automatic option uses the same ping, so a device that appears here can also be added from the command line.
 
 {% hint style="info" %}
@@ -45,7 +47,7 @@ If no devices appear:
 
 - Confirm the runtime is running on the device.
 - Check that UDP port `45454` is not blocked by a firewall.
-- Make sure both devices are on the same subnet.
+- Make sure both devices are on the same subnet, or that the USB cable is connected to the board's device-mode port.
 - Try pinging the device by IP.
 {% endhint %}
 

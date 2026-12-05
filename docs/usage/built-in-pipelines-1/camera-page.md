@@ -9,7 +9,7 @@ The Camera page shows the camera configuration and the calibration tools. Open i
 
 ## Camera configuration
 
-The **Camera Configuration** card shows one camera at a time. Use the **Camera** dropdown to switch cameras.
+The **Camera Configuration** card shows one camera at a time. Use the **Camera** dropdown to switch cameras. The page starts on the most recently added camera, so a placeholder or removed camera does not hide a real one.
 
 Synapse checks for USB camera changes while the runtime is running. After you plug in a new camera, wait a few seconds and check the dropdown again. If it does not appear, check the cable and power, then restart the runtime.
 
@@ -21,7 +21,7 @@ The card displays:
 | **Device UID** | The camera's system-level identifier, reported by the driver |
 | **Stream Path** | The URL path where the runtime publishes the camera stream |
 | **Default Pipeline** | The pipeline index and name used when the runtime starts |
-| **Max FPS** | The maximum frame rate the camera is configured for |
+| **Max FPS** | The frame rate of the active video mode. Reported FPS is capped by this value |
 
 {% hint style="info" %}
 **Device UID** comes from the operating system. Some cameras allow you to change their device name or UID, which is useful when you connect two identical camera models.

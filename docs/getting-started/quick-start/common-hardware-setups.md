@@ -85,6 +85,7 @@ See [Wiring](wiring.md) for diagrams.
 - A network switch is strongly recommended on the robot.
 - Use Ethernet between the coprocessor, robot controller, and radio when possible.
 - If you use Wi-Fi, use 5 GHz and keep the device close to the access point.
+- For bench testing, boards with USB device mode can connect directly to your computer over USB. See [Networking](networking.md#direct-usb-connection).
 
 ## Example setups
 

@@ -67,7 +67,7 @@ A `FileConstraint` renders the selected project-relative path in a read-only fie
 - **Browse** opens a file browser starting in the constraint's `path` directory. Folders can be navigated, and only files with the allowed `fileTypes` are shown. Selecting a file stores its path relative to the project root.
 - **Upload** opens a local file picker and copies the file onto the device, then selects the uploaded path. The browser accepts the same extensions; uploads from inside the browser go to the directory currently being viewed.
 - **View** reads the selected file from the device and shows a preview. JSON files are pretty-printed.
-- **Clear** (the `X` button) sets the value to an empty string. **Reset** restores the declared default. All of these controls are disabled while settings are locked.
+- **Clear** (the `X` button) sets the value to an empty string. **Reset** restores the declared default.
 
 ### Typed lists
 
@@ -99,14 +99,6 @@ Saving writes:
 
 Because deploys preserve the `config/` folder, saved settings survive a redeploy.
 
-## Lock
-
-Press **Lock** to make the settings controls read-only. Locking does not stop the pipeline and does not prevent robot code or NetworkTables from changing settings. It only prevents accidental changes from the browser.
-
-Locking also disables **Reset** and every file control (**Browse**, **Upload**, **View**, and **Clear**), not just sliders and text fields.
-
-Press **Unlock** to edit again.
-
 ## Record
 
 Press **Record** to start or stop recording the selected camera stream.
@@ -117,9 +109,9 @@ Recordings are written to the device and can fill the SD card quickly. Check fre
 
 ## Results panel
 
-The results panel below the stream shows the latest pipeline output.
+The results panel beside the stream shows the latest pipeline output.
 
-- **Final results** are MessagePack-encoded and displayed as an expandable tree.
+- **Final results** are MessagePack-encoded and displayed as an expandable tree. The `results` entry contains the frame envelope (`sequence`, `timestamp`, `data`), so a frame with no detections shows `data: null`.
 - **Auxiliary values** are displayed in a table. These are the values the pipeline sends with `setDataValue`.
 
 Use the copy buttons to copy a value to the clipboard. This is handy for checking a pose, a pixel coordinate, or a reprojection error.
@@ -129,6 +121,8 @@ If the panel is empty:
 - The pipeline may not have run yet.
 - The pipeline may not have produced a result (for example, no tags are visible).
 - The active pipeline may be different from the one you expect.
+
+If the envelope is present but `data` is `null`, the frame was processed but nothing was detected.
 
 ## Camera properties
 

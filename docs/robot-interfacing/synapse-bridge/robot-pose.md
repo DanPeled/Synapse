@@ -136,7 +136,7 @@ flowchart LR
 ```
 
 - The field frame is the standard WPILib field coordinate system.
-- The field pose comes from the AprilTag field map (`deploy/fmap.json`) and the detected tags.
+- The field pose comes from the AprilTag field map (default `deploy/fmap.json`, selected by the pipeline's **Field Map File** setting) and the detected tags.
 - The result is a full 3D pose. For a drivetrain, you usually use only `X()`, `Y()`, and `rotation().Z()`.
 
 ## Using the pose in robot code
@@ -151,7 +151,7 @@ A single camera estimate can be noisy. Common approaches:
 The `stick_to_ground` AprilTag setting flattens the estimated camera pose to `z = 0` and zeroes roll and pitch. Enable it if you only care about the robot's 2D pose.
 
 {% hint style="info" %}
-`cameraEstimate_fieldSpace` is `null`/`None` when the AprilTag setting `publish_camera_field_pose` is disabled or when the pose estimator cannot produce an estimate from the visible tags. That setting is on by default. When no tags are visible, the runtime clears the result and sets `hasResults` to `false`. Always check the raw field and the helper's return value before converting it to a robot pose.
+`cameraEstimate_fieldSpace` is `null`/`None` when the AprilTag setting `publish_camera_field_pose` is disabled or when the pose estimator cannot produce an estimate from the visible tags. That setting is on by default. When no tags are visible, the frame's `data` is empty and `hasResults` is `false`. Always check the raw field and the helper's return value before converting it to a robot pose.
 {% endhint %}
 
 ## Next steps

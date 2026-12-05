@@ -166,7 +166,7 @@ See [Camera Calibration](../../getting-started/quick-start/camera-calibration.md
 
 ## Results
 
-The pipeline publishes final results to `<camera>/data/results` as MessagePack-encoded `raw` data. See the [NetworkTables API](../../additional-resources/networktables-api.md) for the table layout and decoding options.
+The pipeline publishes final results to `<camera>/data/results` as MessagePack-encoded `raw` data. The entry is a per-frame envelope `{sequence, timestamp, data}`, and the object-detection result is in `data`. See the [NetworkTables API](../../additional-resources/networktables-api.md) for the table layout and decoding options.
 
 The decoded top-level result is:
 
@@ -203,7 +203,7 @@ Each non-null `position3D` contains:
 | `objectHeight` | float | Height used for this class, in meters. |
 
 {% hint style="info" %}
-The pipeline does not publish an auxiliary `hasResults` key. Read `data/results` and check whether `detections` is empty and whether `error` is set.
+The pipeline does not publish an auxiliary `hasResults` key. Read the frame envelope and check whether its `data` is present, whether `detections` is empty, and whether `error` is set. `getAllUnreadResults(...)` returns one frame per processed image, including empty frames.
 {% endhint %}
 
 Boxes smaller than `min_bbox_area` are discarded before a detection is created, so they are not published. A published detection still has `position3D` set to `null` when its configured width or height is not positive, the PnP solve fails, the reprojection error exceeds `max_reprojection_error`, or the estimated distance falls outside `min_distance`–`max_distance`. The detection itself is still reported in those cases.
