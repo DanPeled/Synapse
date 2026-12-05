@@ -109,24 +109,18 @@ class SynapseCameraTest {
 
   @Test
   void testIsUsingPipeline() throws Exception {
-    SynapseCamera camera = new SynapseCamera("PipeTest");
-
-    try (var publisher =
-        org.wpilib.networktables.NetworkTableInstance.getDefault()
-            .getTable("Synapse")
-            .getSubTable("PipeTest")
-            .getStringTopic(SynapseCamera.NetworkTableTopics.kPipelineTypeTopic)
-            .publish()) {
-      publisher.set(SynapsePipelineType.kApriltag.typestring);
-      org.wpilib.networktables.NetworkTableInstance.getDefault().flush();
-
+    try (SynapseCamera camera =
+        new SynapseCamera("PipeTest") {
+          @Override
+          public String getPipelineType() {
+            return SynapsePipelineType.kApriltag.typestring;
+          }
+        }) {
       assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag));
       assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag.typestring));
       assertTrue(camera.isUsingPipeline("ApriltagPipeline"));
       assertFalse(camera.isUsingPipeline(SynapsePipelineType.kColor));
       assertFalse(camera.isUsingPipeline("ColorPipeline"));
-    } finally {
-      camera.close();
     }
   }
 
