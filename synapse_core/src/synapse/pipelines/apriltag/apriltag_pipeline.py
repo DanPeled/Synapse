@@ -203,15 +203,15 @@ class ApriltagPipelineSettings(PipelineSettings):
         description="AprilTag family to detect.",
         category="<Toolbox/> Target",
     )
+    target_strategy = settingField(
+        EnumeratedConstraint.fromEnum(TargetChoosingStrategy),
+        default=TargetChoosingStrategy.LargestArea.value,
+        category="<Toolbox/> Target",
+    )
     field_map_file = settingField(
         FileConstraint(path="deploy", fileTypes=["json"]),
         default=DEFAULT_FIELD_MAP_FILE,
         description="JSON field map used for tag poses and camera pose estimation.",
-        category="<Toolbox/> Target",
-    )
-    target_strategy = settingField(
-        EnumeratedConstraint.fromEnum(TargetChoosingStrategy),
-        default=TargetChoosingStrategy.LargestArea.value,
         category="<Toolbox/> Target",
     )
 
