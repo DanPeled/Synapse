@@ -148,9 +148,11 @@ jobs:
         run: |
           set -e
           if [ "${{ steps.meta.outputs.isDev }}" = "true" ]; then
+            test -d "maven/dev" || { echo "Expected maven/dev to exist"; find maven -maxdepth 3 -type d | sort; exit 1; }
             git add "SynapseLib-dev.json" "maven/dev"
             COMMIT_MSG="Update SynapseLib dev release"
           else
+            test -d "maven/${{ steps.meta.outputs.releaseVersion }}" || { echo "Expected maven/${{ steps.meta.outputs.releaseVersion }} to exist"; find maven -maxdepth 3 -type d | sort; exit 1; }
             git add "SynapseLib.json" "SynapseLib-${{ steps.meta.outputs.releaseVersion }}.json" "maven/${{ steps.meta.outputs.releaseVersion }}" docs
             COMMIT_MSG="Publish SynapseLib ${{ steps.meta.outputs.releaseVersion }}"
           fi
