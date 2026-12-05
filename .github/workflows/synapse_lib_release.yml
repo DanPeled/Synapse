@@ -23,6 +23,10 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: synapse-lib-gh-pages
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -149,26 +153,39 @@ jobs:
           set -e
           if [ "${{ steps.meta.outputs.isDev }}" = "true" ]; then
             test -d "maven/dev" || { echo "Expected maven/dev to exist"; find maven -maxdepth 3 -type d | sort; exit 1; }
-            git add "SynapseLib-dev.json" "maven/dev"
+            FILES=(SynapseLib-dev.json maven/dev)
             COMMIT_MSG="Update SynapseLib dev release"
           else
             test -d "maven/${{ steps.meta.outputs.releaseVersion }}" || { echo "Expected maven/${{ steps.meta.outputs.releaseVersion }} to exist"; find maven -maxdepth 3 -type d | sort; exit 1; }
-            git add "SynapseLib.json" "SynapseLib-${{ steps.meta.outputs.releaseVersion }}.json" "maven/${{ steps.meta.outputs.releaseVersion }}" docs
+            FILES=("SynapseLib.json" "SynapseLib-${{ steps.meta.outputs.releaseVersion }}.json" "maven/${{ steps.meta.outputs.releaseVersion }}" docs)
             COMMIT_MSG="Publish SynapseLib ${{ steps.meta.outputs.releaseVersion }}"
           fi
+
+          git add "${FILES[@]}"
           if git diff --staged --quiet; then
             echo "No gh-pages changes to commit"
             exit 0
           fi
           git commit -m "$COMMIT_MSG"
+
           for attempt in 1 2 3; do
             if git push; then
               exit 0
             fi
-            echo "Push failed (attempt $attempt), rebasing onto origin/gh-pages..."
+            echo "Push failed (attempt $attempt), rebuilding commit on latest origin/gh-pages..."
             git fetch origin gh-pages
-            git rebase origin/gh-pages
+            git reset --soft origin/gh-pages
+            if [ "${{ steps.meta.outputs.isDev }}" = "true" ]; then
+              git checkout origin/gh-pages -- docs SynapseLib.json
+            fi
+            git add "${FILES[@]}"
+            if git diff --staged --quiet; then
+              echo "No gh-pages changes to commit after rebase"
+              exit 0
+            fi
+            git commit -m "$COMMIT_MSG"
           done
+
           echo "Failed to push gh-pages updates after retries"
           exit 1
         working-directory: ${{ env.workingDirectory }}/vendordep/
