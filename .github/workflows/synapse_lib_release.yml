@@ -161,7 +161,16 @@ jobs:
             exit 0
           fi
           git commit -m "$COMMIT_MSG"
-          git push
+          for attempt in 1 2 3; do
+            if git push; then
+              exit 0
+            fi
+            echo "Push failed (attempt $attempt), rebasing onto origin/gh-pages..."
+            git fetch origin gh-pages
+            git rebase origin/gh-pages
+          done
+          echo "Failed to push gh-pages updates after retries"
+          exit 1
         working-directory: ${{ env.workingDirectory }}/vendordep/
 
       - name: Setup Pages
