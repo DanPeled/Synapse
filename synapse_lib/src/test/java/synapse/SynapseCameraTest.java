@@ -108,20 +108,20 @@ class SynapseCameraTest {
   }
 
   @Test
-  void testIsUsingPipeline() throws Exception {
-    try (SynapseCamera camera =
+  void testIsUsingPipeline() {
+    SynapseCamera camera =
         new SynapseCamera("PipeTest") {
           @Override
           public String getPipelineType() {
             return SynapsePipelineType.kApriltag.typestring;
           }
-        }) {
-      assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag));
-      assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag.typestring));
-      assertTrue(camera.isUsingPipeline("ApriltagPipeline"));
-      assertFalse(camera.isUsingPipeline(SynapsePipelineType.kColor));
-      assertFalse(camera.isUsingPipeline("ColorPipeline"));
-    }
+        };
+
+    assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag));
+    assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag.typestring));
+    assertTrue(camera.isUsingPipeline("ApriltagPipeline"));
+    assertFalse(camera.isUsingPipeline(SynapsePipelineType.kColor));
+    assertFalse(camera.isUsingPipeline("ColorPipeline"));
   }
 
   @Test

@@ -921,12 +921,12 @@ public class SynapseCamera implements AutoCloseable {
 
   @Override
   public void close() throws Exception {
-    m_captureLatencySubscriber.close();
-    m_processLatencySubscriber.close();
-    m_pipelineTypeSubscriber.close();
-    m_pipelineSubscriber.close();
-    m_recordStateSubscriber.close();
-    m_resultsSubscriber.close();
+    if (m_captureLatencySubscriber != null) m_captureLatencySubscriber.close();
+    if (m_processLatencySubscriber != null) m_processLatencySubscriber.close();
+    if (m_pipelineTypeSubscriber != null) m_pipelineTypeSubscriber.close();
+    if (m_pipelineSubscriber != null) m_pipelineSubscriber.close();
+    if (m_recordStateSubscriber != null) m_recordStateSubscriber.close();
+    if (m_resultsSubscriber != null) m_resultsSubscriber.close();
     m_settingReaders.values().forEach(SettingReader::close);
     m_settingReaders.clear();
     m_warnedSettingKeys.clear();
