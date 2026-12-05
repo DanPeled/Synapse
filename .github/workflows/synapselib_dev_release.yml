@@ -7,6 +7,8 @@ on:
     paths:
       - "synapse_lib/src/**"
       - "synapse_lib/*.gradle"
+      - "synapse_lib/SynapseLib.json"
+      - "synapse_lib/config.gradle"
       - "versions.properties"
       - ".github/workflows/synapselib_dev_release.yml"
       - ".github/workflows/synapse_lib_release.yml"
