@@ -104,6 +104,8 @@ loadScripts(document, 'script');</script>
 <li><a href="#getPipeline()" tabindex="0">getPipeline()</a></li>
 <li><a href="#setPipeline(long)" tabindex="0">setPipeline(long)</a></li>
 <li><a href="#getPipelineType()" tabindex="0">getPipelineType()</a></li>
+<li><a href="#isUsingPipeline(synapse.SynapsePipelineType)" tabindex="0">isUsingPipeline(SynapsePipelineType)</a></li>
+<li><a href="#isUsingPipeline(java.lang.String)" tabindex="0">isUsingPipeline(String)</a></li>
 <li><a href="#getRecordingStatus()" tabindex="0">getRecordingStatus()</a></li>
 <li><a href="#setRecordStatus(boolean)" tabindex="0">setRecordStatus(boolean)</a></li>
 <li><a href="#getCaptureLatency()" tabindex="0">getCaptureLatency()</a></li>
@@ -445,6 +447,16 @@ camera's coordinate frame.</div>
 <div class="col-second odd-row-color method-summary-table method-summary-table-tab1 method-summary-table-tab4"><code><a href="#isJUnitTest()" class="member-name-link">isJUnitTest</a>()</code></div>
 <div class="col-last odd-row-color method-summary-table method-summary-table-tab1 method-summary-table-tab4">
 <div class="block">Checks whether the current execution is in a JUnit or TestNG test.</div>
+</div>
+<div class="col-first even-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4"><code>boolean</code></div>
+<div class="col-second even-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4"><code><a href="#isUsingPipeline(java.lang.String)" class="member-name-link">isUsingPipeline</a><wbr>(<a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html" title="class or interface in java.lang" class="external-link">String</a>&nbsp;typestring)</code></div>
+<div class="col-last even-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4">
+<div class="block">Returns whether the camera is currently using the given pipeline type string.</div>
+</div>
+<div class="col-first odd-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4"><code>boolean</code></div>
+<div class="col-second odd-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4"><code><a href="#isUsingPipeline(synapse.SynapsePipelineType)" class="member-name-link">isUsingPipeline</a><wbr>(<a href="SynapsePipelineType.html" title="class in synapse">SynapsePipelineType</a>&lt;?&gt;&nbsp;pipeline)</code></div>
+<div class="col-last odd-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4">
+<div class="block">Returns whether the camera is currently using the given pipeline.</div>
 </div>
 <div class="col-first even-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4"><code>void</code></div>
 <div class="col-second even-row-color method-summary-table method-summary-table-tab2 method-summary-table-tab4"><code><a href="#resetDroppedResultsCount()" class="member-name-link">resetDroppedResultsCount</a>()</code></div>
@@ -939,6 +951,36 @@ cannot share an entry.</div>
 <dl class="notes">
 <dt>Returns:</dt>
 <dd>the pipeline type</dd>
+</dl>
+</div>
+</section>
+</li>
+<li>
+<section class="detail" id="isUsingPipeline(synapse.SynapsePipelineType)">
+<h3>isUsingPipeline</h3>
+<div class="horizontal-scroll">
+<div class="member-signature"><span class="modifiers">public</span>&nbsp;<span class="return-type">boolean</span>&nbsp;<span class="element-name">isUsingPipeline</span><wbr><span class="parameters">(<a href="SynapsePipelineType.html" title="class in synapse">SynapsePipelineType</a>&lt;?&gt;&nbsp;pipeline)</span></div>
+<div class="block">Returns whether the camera is currently using the given pipeline.</div>
+<dl class="notes">
+<dt>Parameters:</dt>
+<dd><code>pipeline</code> - The pipeline type to compare against</dd>
+<dt>Returns:</dt>
+<dd><code>true</code> if the current pipeline type string matches</dd>
+</dl>
+</div>
+</section>
+</li>
+<li>
+<section class="detail" id="isUsingPipeline(java.lang.String)">
+<h3>isUsingPipeline</h3>
+<div class="horizontal-scroll">
+<div class="member-signature"><span class="modifiers">public</span>&nbsp;<span class="return-type">boolean</span>&nbsp;<span class="element-name">isUsingPipeline</span><wbr><span class="parameters">(<a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html" title="class or interface in java.lang" class="external-link">String</a>&nbsp;typestring)</span></div>
+<div class="block">Returns whether the camera is currently using the given pipeline type string.</div>
+<dl class="notes">
+<dt>Parameters:</dt>
+<dd><code>typestring</code> - The pipeline type string to compare against</dd>
+<dt>Returns:</dt>
+<dd><code>true</code> if the current pipeline type string matches</dd>
 </dl>
 </div>
 </section>
