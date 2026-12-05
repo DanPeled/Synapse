@@ -523,6 +523,22 @@ def test_file_constraint_serialization(tmp_path: Path, monkeypatch):
     assert proto.file.file_types == [".json", ".yaml"]
 
 
+def test_settings_collection_preserves_definition_order():
+    class ExampleSettings(PipelineSettings):
+        zebra = settingField(StringConstraint(), default="z")
+        alpha = settingField(NumberConstraint(), default=1)
+        middle = settingField(BooleanConstraint(), default=True)
+
+    settings = ExampleSettings()
+
+    assert list(settings.getSchema().keys()) == ["zebra", "alpha", "middle"]
+
+    from synapse.core.settings_api import settingsToProto
+
+    proto = settingsToProto(settings, "Example")
+    assert [s.name for s in proto] == ["zebra", "alpha", "middle"]
+
+
 def test_setting_value_to_proto_path(tmp_path: Path):
     proto = settingValueToProto(tmp_path / "config" / "file.json")
     assert proto.string_value == (tmp_path / "config" / "file.json").as_posix()

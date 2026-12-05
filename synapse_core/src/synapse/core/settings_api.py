@@ -1199,21 +1199,29 @@ class SettingsCollection:
         ``fromCamera()`` on one camera rewrite the constraints of every other
         camera while those settings are being serialized on another thread.
         """
-        for attrName in dir(self.__class__):
-            if not attrName.startswith("_"):
-                attrValue = getattr(self.__class__, attrName)
-                if isinstance(attrValue, Setting):
-                    # Keep the class template's key usable as a descriptor in
-                    # call sites like ``getCameraSetting(CameraSettings.resolution)``.
-                    # Constraints stay per-instance, so ``fromCamera`` can no
-                    # longer rewrite another camera's limits.
-                    if attrValue.key != attrName:
-                        attrValue.key = attrName
-                    instanceSetting = copy.copy(attrValue)
-                    instanceSetting.constraint = copy.copy(attrValue.constraint)
-                    instanceSetting.key = attrName
-                    setattr(self, attrName, instanceSetting)
-                    self.addSetting(instanceSetting, attrName)
+        ordered_names: List[str] = []
+        by_name: Dict[str, Setting] = {}
+        for cls in reversed(self.__class__.__mro__):
+            for attrName, attrValue in cls.__dict__.items():
+                if attrName.startswith("_") or not isinstance(attrValue, Setting):
+                    continue
+                if attrName not in by_name:
+                    ordered_names.append(attrName)
+                by_name[attrName] = attrValue
+
+        for attrName in ordered_names:
+            attrValue = by_name[attrName]
+            # Keep the class template's key usable as a descriptor in
+            # call sites like ``getCameraSetting(CameraSettings.resolution)``.
+            # Constraints stay per-instance, so ``fromCamera`` can no
+            # longer rewrite another camera's limits.
+            if attrValue.key != attrName:
+                attrValue.key = attrName
+            instanceSetting = copy.copy(attrValue)
+            instanceSetting.constraint = copy.copy(attrValue.constraint)
+            instanceSetting.key = attrName
+            setattr(self, attrName, instanceSetting)
+            self.addSetting(instanceSetting, attrName)
 
     def addSetting(self, setting: Setting, name: str):
         self._settingsApi.addSetting(setting)
