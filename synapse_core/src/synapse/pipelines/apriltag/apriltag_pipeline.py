@@ -6,8 +6,19 @@
 from dataclasses import dataclass
 from enum import Enum
 from functools import cache
+import math
 from pathlib import Path
-from typing import Any, Dict, Final, Iterable, List, Optional, Set, Tuple, cast
+from typing import (
+    Any,
+    Dict,
+    Final,
+    Iterable,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    cast,
+)
 
 import cv2
 import numpy as np
@@ -66,6 +77,14 @@ class ApriltagVerbosity(Enum):
         return cls.kPoseOnly
 
 
+class TargetChoosingStrategy(Enum):
+    NoTarget = 0
+    LargestArea = 1
+    ClosestCenter = 2
+    Highest = 3
+    Lowest = 4
+
+
 @cache
 def getIgnoredDataByVerbosity(verbosity: ApriltagVerbosity) -> Optional[Set[str]]:
     if verbosity == ApriltagVerbosity.kAll:
@@ -97,9 +116,7 @@ def filterTagsByIds(
     if not tagIds:
         return tags
 
-    allowedIds = (
-        tagIds if isinstance(tagIds, (set, frozenset)) else set(tagIds)
-    )
+    allowedIds = tagIds if isinstance(tagIds, (set, frozenset)) else set(tagIds)
     return [tag for tag in tags if tag.tagID in allowedIds]
 
 
@@ -174,7 +191,6 @@ class ApriltagPipelineSettings(PipelineSettings):
         super().generateSettingsFromMap(migrated)
 
     # ==================== Target ====================
-
     tag_size = settingField(
         NumberConstraint(minValue=0, maxValue=None),
         default=units.meters(0.1651),
@@ -191,6 +207,11 @@ class ApriltagPipelineSettings(PipelineSettings):
         FileConstraint(path="deploy", fileTypes=["json"]),
         default=DEFAULT_FIELD_MAP_FILE,
         description="JSON field map used for tag poses and camera pose estimation.",
+        category="<Toolbox/> Target",
+    )
+    target_strategy = settingField(
+        EnumeratedConstraint.fromEnum(TargetChoosingStrategy),
+        default=TargetChoosingStrategy.LargestArea.value,
         category="<Toolbox/> Target",
     )
 
@@ -307,6 +328,7 @@ class ApriltagDetectionResult:
 class ApriltagResult:
     cameraPoseEstimate: Optional[CameraPoseEstimate]
     tagDetections: List[ApriltagDetectionResult]
+    target: Optional[ApriltagDetectionResult]
 
 
 class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
@@ -522,6 +544,34 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
         return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY, dst=buffer)
 
+    def getTarget(
+        self, tags: List[ApriltagDetectionResult], strategy: TargetChoosingStrategy
+    ) -> Optional[ApriltagDetectionResult]:
+        if not tags:
+            return None
+
+        match strategy:
+            case TargetChoosingStrategy.NoTarget:
+                return None
+            case TargetChoosingStrategy.LargestArea:
+                return max(tags, key=lambda tag: tag.detection.area)
+
+            case TargetChoosingStrategy.ClosestCenter:
+                resolution = self.getResolution()
+                frame_center = resolution[0] / 2, resolution[1] / 2
+
+                return min(
+                    tags, key=lambda tag: math.dist(tag.detection.center, frame_center)
+                )
+
+            case TargetChoosingStrategy.Highest:
+                return min(tags, key=lambda tag: tag.detection.center[1])
+
+            case TargetChoosingStrategy.Lowest:
+                return max(tags, key=lambda tag: tag.detection.center[1])
+
+        return None
+
     def processFrame(self, img, timestamp: float) -> FrameResult:
         # Convert image to grayscale for detection
         #
@@ -598,7 +648,12 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
         result = ApriltagResult(
             cameraPoseEstimate,
             self.tagEstimates,
+            self.getTarget(
+                self.tagEstimates,
+                TargetChoosingStrategy(self.getSetting(self.settings.target_strategy)),
+            ),
         )
+        self.processTarget(result.target)
         self.setResults(ApriltagsJson.toDict(result))  # TODO: Rate Limit NT
 
         return img
@@ -613,6 +668,12 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             return
 
         self.tagEstimates.append(ApriltagDetectionResult(tag, timestamp))
+
+    def processTarget(self, target: Optional[ApriltagDetectionResult]) -> None:
+        if target is None:
+            return
+
+        tag = target.detection
 
         # Only publish when the value actually changes; this key would otherwise
         # be re-sent (and serialized to NetworkTables + the UI) for every tag on
@@ -638,6 +699,7 @@ class ApriltagsJson:
             )
 
         return {
+            "target": result.target,
             ApriltagPipeline.kCameraPoseEstimateKey: result.cameraPoseEstimate.cameraPoseEstimate
             if result.cameraPoseEstimate is not None
             else None,

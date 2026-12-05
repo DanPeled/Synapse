@@ -70,6 +70,21 @@ class AprilTagDetection:
     corners: Corners
     center: Tuple[int, int]
 
+    @property
+    def area(self) -> float:
+        """Returns the area of the detected tag in pixels²."""
+        points = self.corners
+        return (
+            abs(
+                sum(
+                    points[i] * points[(i + 3) % 8]
+                    - points[(i + 1) % 8] * points[(i + 2) % 8]
+                    for i in range(0, 8, 2)
+                )
+            )
+            / 2
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ApriltagPoseEstimate:
