@@ -324,6 +324,16 @@ class SynapseCamera:
             ).subscribe("unknown")
         return self.pipelineTypeSubscriber.get()
 
+    def isUsingPipeline(self, pipeline: "SynapsePipelineType[Any] | str") -> bool:
+        """
+        Returns whether the camera is currently using the given pipeline.
+
+        :param pipeline: A pipeline type or pipeline type string to compare against
+        :return: True if the current pipeline type string matches
+        """
+        expected = pipeline.typestring if isinstance(pipeline, SynapsePipelineType) else pipeline
+        return self.getPipelineType() == expected
+
     # ---------------------------------------
     # Recording
     # ---------------------------------------

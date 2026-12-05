@@ -399,6 +399,26 @@ public class SynapseCamera implements AutoCloseable {
   }
 
   /**
+   * Returns whether the camera is currently using the given pipeline.
+   *
+   * @param pipeline The pipeline type to compare against
+   * @return {@code true} if the current pipeline type string matches
+   */
+  public boolean isUsingPipeline(SynapsePipelineType<?> pipeline) {
+    return isUsingPipeline(pipeline.typestring);
+  }
+
+  /**
+   * Returns whether the camera is currently using the given pipeline type string.
+   *
+   * @param typestring The pipeline type string to compare against
+   * @return {@code true} if the current pipeline type string matches
+   */
+  public boolean isUsingPipeline(String typestring) {
+    return getPipelineType().equals(typestring);
+  }
+
+  /**
    * Returns whether the camera is currently recording.
    *
    * @return true if recording, false otherwise
