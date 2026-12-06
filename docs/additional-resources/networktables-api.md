@@ -77,7 +77,7 @@ Unsupported metrics report `0`, `-1`, or `0.0` depending on the platform. See th
 
 Each camera subtable is created from the camera nickname. For example, a camera named `camera0` publishes under `Synapse/camera0`.
 
-For the AprilTag pipeline, `data/tag_id` is a convenience auxiliary value that is written only when the fiducial ID changes. Do not expect it to be re-published on every frame.
+For the AprilTag pipeline, `data/tag_id` is the ID of the tag selected by `target_strategy`. It is written only when the selected target changes, and it is set to `-1` when there is no target. Do not expect it to be re-published on every frame. The selected tag's screen-space data is also included as `target` in the result payload.
 
 ## Reading values
 
@@ -190,7 +190,7 @@ Older raw payloads without an envelope still decode through SynapseLib. The libr
 {% endhint %}
 
 {% hint style="info" %}
-MessagePack fields that could not be computed may be `null`. In AprilTag results, `cameraEstimate_fieldSpace` is `null` when field-pose publishing is disabled or no pose estimate is available, and `reprojection_error` is `0.0` in that case. Decode those fields as optional and check them before converting to a WPILib pose. Other pipelines may also publish nullable fields, such as object-detection `position3D`.
+MessagePack fields that could not be computed may be `null`. In AprilTag results, `target` is `null` when no target is selected, `cameraEstimate_fieldSpace` is `null` when field-pose publishing is disabled or no pose estimate is available, and `reprojection_error` is `0.0` in that case. Decode those fields as optional and check them before converting to a WPILib pose. Other pipelines may also publish nullable fields, such as object-detection `position3D`.
 {% endhint %}
 
 ## Writing values

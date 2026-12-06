@@ -67,7 +67,7 @@ Work through this list in order:
 1. **Team number** — The runtime must connect to the NetworkTables server at your team's address (`10.TE.AM.2`). Check the **Settings** page.
 2. **Root table** — The runtime's **NetworkTable** value must match the name passed to `SynapseCamera`. The default is `Synapse`.
 3. **Camera name** — The name passed to `SynapseCamera` must match the camera nickname in the dashboard.
-4. **Pipeline type** — Call `getPipelineType()` and confirm it matches the result class you are decoding.
+4. **Pipeline type** — Call `getPipelineType()` or `isUsingPipeline(...)` and confirm it matches the result class you are decoding.
 5. **Results published** — The runtime publishes an empty frame envelope when the pipeline finds nothing. If `getAllUnreadResults(...)` returns frames with empty `data`, the connection works but there is no detection yet. Check `hasResults` or the dashboard results panel.
 6. **Network** — The robot controller and coprocessor must be on the same network and able to reach each other.
 

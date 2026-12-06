@@ -168,7 +168,7 @@ The type string should match the pipeline type shown in the dashboard. For a cla
 {% tabs %}
 {% tab title="Java" %}
 ```java
-if ("MyPipeline".equals(camera.getPipelineType())) {
+if (camera.isUsingPipeline(kMyPipeline)) {
   for (var frame : camera.getAllUnreadResults(kMyPipeline)) {
     frame.data.ifPresent(this::useResult);
   }
@@ -178,7 +178,7 @@ if ("MyPipeline".equals(camera.getPipelineType())) {
 
 {% tab title="Python" %}
 ```python
-if camera.getPipelineType() == "MyPipeline":
+if camera.isUsingPipeline(kMyPipeline):
     for frame in camera.getAllUnreadResults(kMyPipeline):
         if frame.data is not None:
             self.use_result(frame.data)

@@ -70,6 +70,19 @@ if camera.getPipelineType() == SynapsePipelineType.kApriltag.typestring:
     pass  # AprilTag pipeline is active
 ```
 
+`isUsingPipeline(...)` is a shorter form that accepts either a `SynapsePipelineType` or its type string:
+
+```java
+if (camera.isUsingPipeline(SynapsePipelineType.kApriltag)) {
+  // AprilTag pipeline is active
+}
+```
+
+```python
+if camera.isUsingPipeline(SynapsePipelineType.kApriltag):
+    pass  # AprilTag pipeline is active
+```
+
 For a custom pipeline, the string is its pipeline type name, such as `MyPipeline`. Use this check before reading results so you do not try to decode one pipeline's bytes as another pipeline's result.
 
 ## Reading results
@@ -193,6 +206,7 @@ Python still exposes `getResults(resultType, data)` if you already have raw Mess
 | Field / method | Type | Meaning |
 | --- | --- | --- |
 | `tags` | `ApriltagDetection[]` | Detected tags |
+| `target` | `ApriltagDetection` or `null` | Tag selected by `target_strategy`, or `null` when no target is selected |
 | `cameraEstimate_fieldSpace` | `double[]` or `null` | Camera pose `[x, y, z, roll, pitch, yaw]` |
 | `reprojectionError` | `double` | Pose fit error; lower is better. `0.0` when no pose is available |
 | `cameraEstimate_fieldSpace3d()` | `Pose3d` or `null` | Camera pose as a WPILib pose |
@@ -214,6 +228,7 @@ Python still exposes `getResults(resultType, data)` if you already have raw Mess
 | Field / property | Type | Meaning |
 | --- | --- | --- |
 | `tags` | `list[ApriltagDetection]` | Detected tags |
+| `target` | `ApriltagDetection` or `None` | Tag selected by `target_strategy`, or `None` when no target is selected |
 | `cameraEstimate_fieldSpace` | `list[float]` or `None` | Camera pose `[x, y, z, roll, pitch, yaw]` |
 | `reprojection_error` | `float` | Pose fit error; lower is better. `0.0` when no pose is available |
 | `cameraEstimate_fieldSpace3d` | `Pose3d` or `None` | Camera pose as a WPILib pose (property) |
@@ -236,6 +251,32 @@ Python still exposes `getResults(resultType, data)` if you already have raw Mess
 - `cameraEstimate_fieldSpace3d()` (Java) and `cameraEstimate_fieldSpace3d` (Python) convert those degrees to radians and return a WPILib `Pose3d`. They return `null`/`None` if no pose was published.
 - The pose is the **camera** pose in field space, not the robot pose. See [Robot Pose](robot-pose.md) to convert it.
 - `tagPose_screenSpace` is in **image pixels**: `(0, 0)` is the top-left corner and `(width, height)` is the bottom-right. The center of a 1920×1080 frame is `(960, 540)`.
+
+### Using the selected target
+
+The AprilTag pipeline can choose one tag as the frame's target. Read `result.target` instead of scanning `result.tags` when you configure **Target Strategy**:
+
+{% tabs %}
+{% tab title="Java" %}
+```java
+if (result.target != null) {
+  double x = result.target.tagPose_screenSpace[0];
+  double y = result.target.tagPose_screenSpace[1];
+  System.out.println("Target " + result.target.tagID + " at " + x + ", " + y);
+}
+```
+{% endtab %}
+
+{% tab title="Python" %}
+```python
+if result.target is not None:
+    x, y = result.target.tagPose_screenSpace
+    print(f"Target {result.target.tag_id} at {x}, {y}")
+```
+{% endtab %}
+{% endtabs %}
+
+`target` is `null`/`None` when the pipeline selects no target, including when no eligible tag is visible or `target_strategy` is `NoTarget`. Only tags present in the field map are eligible. With the default `LargestArea` strategy this is the largest usable tag in the frame. See [Target Strategy](../../usage/built-in-pipelines/apriltag-pipeline/apriltagpipeline-settings.md#target-strategy).
 
 ### Example: aim at a tag
 

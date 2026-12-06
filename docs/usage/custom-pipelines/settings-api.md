@@ -41,6 +41,8 @@ class MyPipeline(Pipeline[MyPipelineSettings]):
 
 The attribute name becomes the setting key. In the example, `circle_size` is the key used in the dashboard, in `config/`, and in NetworkTables.
 
+Settings are listed in the dashboard in declaration order, with inherited base-class settings first. Reorder the class fields to change the order operators see; keys themselves do not change.
+
 {% hint style="warning" %}
 Do not use a settings class without passing it to `Pipeline[...]`. If the generic argument is missing, Synapse falls back to the base `PipelineSettings` and your fields are not registered.
 {% endhint %}

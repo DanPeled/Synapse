@@ -213,7 +213,7 @@ import synapse.pipelines.apriltag.ApriltagResult;
 
 SynapseCamera camera = new SynapseCamera("camera0", "Synapse");
 
-if (camera.getPipelineType().equals(SynapsePipelineType.kApriltag.typestring)) {
+if (camera.isUsingPipeline(SynapsePipelineType.kApriltag)) {
   List<FrameResult<ApriltagResult>> frames =
       camera.getAllUnreadResults(SynapsePipelineType.kApriltag);
 
@@ -282,7 +282,7 @@ frames = camera.getAllUnreadResults(kMyPipeline)
 {% endtab %}
 {% endtabs %}
 
-The type string is mostly informational, but it should match the pipeline type name so you can use `getPipelineType()` to check which pipeline is running.
+The type string is mostly informational, but it should match the pipeline type name so you can use `getPipelineType()` or `isUsingPipeline(...)` to check which pipeline is running.
 
 ## Inspecting results in the dashboard
 

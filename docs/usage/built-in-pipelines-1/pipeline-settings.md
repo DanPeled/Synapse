@@ -24,6 +24,8 @@ Settings are split into two groups:
 
 Both are shown in the same panel, grouped by category. Pipeline settings appear first, then the **Camera Properties** category.
 
+Within each group, settings appear in the order they are declared in the settings class, with inherited base-class settings first. Synapse preserves that definition order instead of sorting keys alphabetically, so the panel follows the order the pipeline author intended.
+
 ## Categories
 
 Settings are grouped into tabs by their `category` argument:

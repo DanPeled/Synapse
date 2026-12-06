@@ -37,6 +37,28 @@ The setting must match the physical tags. A `tag36h11` detector cannot read `tag
 
 ***
 
+### Target Strategy
+
+**Type:** Enum\
+**Options:** `NoTarget` (`0`), `LargestArea` (`1`), `ClosestCenter` (`2`), `Highest` (`3`), `Lowest` (`4`)\
+**Default:** `LargestArea` (`1`)
+
+Chooses which detected tag is reported as the frame's target.
+
+Only tags present in the field map are considered. The strategy does not change the `tags` list or the camera pose estimate; it decides which tag is published as `target` and written to `data/tag_id`.
+
+| Strategy | Value | Selects |
+| --- | --- | --- |
+| `NoTarget` | `0` | No target; `target` is `null` and `tag_id` is `-1` |
+| `LargestArea` | `1` | Tag with the largest area in pixels |
+| `ClosestCenter` | `2` | Tag whose center is nearest the center of the processed image (after cropping) |
+| `Highest` | `3` | Tag nearest the top of the image (smallest Y) |
+| `Lowest` | `4` | Tag nearest the bottom of the image (largest Y) |
+
+Use `NoTarget` if robot code does not need a single selected tag. When no eligible tag is visible, `target` is `null` and `tag_id` is `-1` for every strategy.
+
+***
+
 ### Field Map File
 
 **Type:** File path\

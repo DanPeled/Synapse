@@ -46,6 +46,19 @@ if camera.getPipelineType() == SynapsePipelineType.kApriltag.typestring:
     ...
 ```
 
+`isUsingPipeline(...)` compares against the same type string and accepts either a `SynapsePipelineType` or its type string:
+
+```java
+if (camera.isUsingPipeline(SynapsePipelineType.kApriltag)) {
+  // ...
+}
+```
+
+```python
+if camera.isUsingPipeline(SynapsePipelineType.kApriltag):
+    ...
+```
+
 ## Typed settings
 
 Camera settings are exposed as typed `Setting<T>` objects. Build one from the setting's key and NetworkTables type.
