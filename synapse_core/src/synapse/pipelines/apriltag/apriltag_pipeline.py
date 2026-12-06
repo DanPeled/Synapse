@@ -3,22 +3,12 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 from functools import cache
-import math
 from pathlib import Path
-from typing import (
-    Any,
-    Dict,
-    Final,
-    Iterable,
-    List,
-    Optional,
-    Set,
-    Tuple,
-    cast,
-)
+from typing import Any, Dict, Final, Iterable, List, Optional, Set, Tuple, cast
 
 import cv2
 import numpy as np
