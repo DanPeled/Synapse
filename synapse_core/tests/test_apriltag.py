@@ -479,7 +479,7 @@ class TestApriltagTargetSelection(unittest.TestCase):
         corners = makeCorners(x0, y0, x1, y0, x1, y1, x0, y1)
         return AprilTagDetection(
             tagID=tag_id,
-            homography=(0.0,) * 9,
+            homography=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
             hamming=0,
             corners=corners,
             center=center,
@@ -505,16 +505,25 @@ class TestApriltagTargetSelection(unittest.TestCase):
 
         self.assertIsNone(ApriltagPipeline.selectTarget([], TargetChoosingStrategy.LargestArea, frame_center))
         self.assertIsNone(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.NoTarget, frame_center))
-        self.assertEqual(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.LargestArea, frame_center).detection.tagID, 2)
-        self.assertEqual(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.ClosestCenter, frame_center).detection.tagID, 2)
-        self.assertEqual(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Highest, frame_center).detection.tagID, 1)
-        self.assertEqual(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Lowest, frame_center).detection.tagID, 3)
+
+        largest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.LargestArea, frame_center)
+        closest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.ClosestCenter, frame_center)
+        highest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Highest, frame_center)
+        lowest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Lowest, frame_center)
+
+        assert largest is not None
+        assert closest is not None
+        assert highest is not None
+        assert lowest is not None
+        self.assertEqual(largest.detection.tagID, 2)
+        self.assertEqual(closest.detection.tagID, 2)
+        self.assertEqual(highest.detection.tagID, 1)
+        self.assertEqual(lowest.detection.tagID, 3)
 
     def test_apriltag_result_serializes_target_and_clears_tag_id(self):
         from synapse.pipelines.apriltag.apriltag_pipeline import (
             ApriltagResult,
             ApriltagsJson,
-            TargetChoosingStrategy,
         )
 
         target = self._res(7, (50, 40), (35, 25, 65, 55), ts=1.0)
@@ -523,18 +532,24 @@ class TestApriltagTargetSelection(unittest.TestCase):
 
         payload = ApriltagsJson.toDict(result)
         self.assertEqual(payload["tags"][1]["tag_id"], 7)
-        self.assertEqual(payload["target"]["tag_id"], 7)
-        self.assertEqual(payload["target"]["tagPose_screenSpace"], (50, 40))
-        self.assertIn("hamming", payload["target"])
+        target_payload = payload["target"]
+        assert isinstance(target_payload, dict)
+        self.assertEqual(target_payload["tag_id"], 7)
+        self.assertEqual(target_payload["tagPose_screenSpace"], (50, 40))
+        self.assertIn("hamming", target_payload)
 
         no_target_payload = ApriltagsJson.toDict(ApriltagResult(None, [other], None))
         self.assertIsNone(no_target_payload["target"])
 
         # processTarget publishes selected id and clears to -1 when no target.
-        published = []
+        published: list[tuple[str, object]] = []
         pipeline = ApriltagPipeline.__new__(ApriltagPipeline)
-        pipeline.__dict__["_ApriltagPipeline__lastTagID"] = None
-        pipeline.setDataValue = lambda key, value: published.append((key, value))
+        setattr(pipeline, "_ApriltagPipeline__lastTagID", None)
+        setattr(
+            pipeline,
+            "setDataValue",
+            lambda key, value, isMsgpack=False: published.append((key, value)),
+        )
 
         pipeline.processTarget(target)
         pipeline.processTarget(target)  # no duplicate publish
