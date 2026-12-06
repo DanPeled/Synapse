@@ -471,5 +471,75 @@ def test_single_tag_pose_estimate_uses_upstream_detector_corner_order():
     assert result.reprojectionError < 1e-3
 
 
+
+class TestApriltagTargetSelection(unittest.TestCase):
+    def _det(self, tag_id: int, center, area_corners):
+        # axis-aligned rectangle corners: tl,tr,br,bl
+        x0, y0, x1, y1 = area_corners
+        corners = makeCorners(x0, y0, x1, y0, x1, y1, x0, y1)
+        return AprilTagDetection(
+            tagID=tag_id,
+            homography=(0.0,) * 9,
+            hamming=0,
+            corners=corners,
+            center=center,
+        )
+
+    def _res(self, tag_id: int, center, area_corners, ts: float = 0.0):
+        from synapse.pipelines.apriltag.apriltag_pipeline import ApriltagDetectionResult
+
+        return ApriltagDetectionResult(self._det(tag_id, center, area_corners), ts)
+
+    def test_select_target_strategies(self):
+        from synapse.pipelines.apriltag.apriltag_pipeline import TargetChoosingStrategy
+
+        tags = [
+            self._res(1, (10, 10), (0, 0, 10, 10)),   # area 100, top-left
+            self._res(2, (50, 40), (40, 30, 60, 50)),  # area 400, near center
+            self._res(3, (90, 70), (80, 60, 100, 80)), # area 400? 20x20=400, bottom-right
+        ]
+        # make tag 2 uniquely largest
+        tags[1] = self._res(2, (50, 40), (35, 25, 65, 55))  # 30x30 = 900
+
+        frame_center = (50.0, 40.0)
+
+        self.assertIsNone(ApriltagPipeline.selectTarget([], TargetChoosingStrategy.LargestArea, frame_center))
+        self.assertIsNone(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.NoTarget, frame_center))
+        self.assertEqual(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.LargestArea, frame_center).detection.tagID, 2)
+        self.assertEqual(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.ClosestCenter, frame_center).detection.tagID, 2)
+        self.assertEqual(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Highest, frame_center).detection.tagID, 1)
+        self.assertEqual(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Lowest, frame_center).detection.tagID, 3)
+
+    def test_apriltag_result_serializes_target_and_clears_tag_id(self):
+        from synapse.pipelines.apriltag.apriltag_pipeline import (
+            ApriltagResult,
+            ApriltagsJson,
+            TargetChoosingStrategy,
+        )
+
+        target = self._res(7, (50, 40), (35, 25, 65, 55), ts=1.0)
+        other = self._res(3, (10, 10), (0, 0, 10, 10), ts=1.0)
+        result = ApriltagResult(None, [other, target], target)
+
+        payload = ApriltagsJson.toDict(result)
+        self.assertEqual(payload["tags"][1]["tag_id"], 7)
+        self.assertEqual(payload["target"]["tag_id"], 7)
+        self.assertEqual(payload["target"]["tagPose_screenSpace"], (50, 40))
+        self.assertIn("hamming", payload["target"])
+
+        no_target_payload = ApriltagsJson.toDict(ApriltagResult(None, [other], None))
+        self.assertIsNone(no_target_payload["target"])
+
+        # processTarget publishes selected id and clears to -1 when no target.
+        published = []
+        pipeline = ApriltagPipeline.__new__(ApriltagPipeline)
+        pipeline.__dict__["_ApriltagPipeline__lastTagID"] = None
+        pipeline.setDataValue = lambda key, value: published.append((key, value))
+
+        pipeline.processTarget(target)
+        pipeline.processTarget(target)  # no duplicate publish
+        pipeline.processTarget(None)
+
+        self.assertEqual(published, [("tag_id", 7), ("tag_id", -1)])
 if __name__ == "__main__":
     unittest.main()

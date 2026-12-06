@@ -534,33 +534,35 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
         return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY, dst=buffer)
 
-    def getTarget(
-        self, tags: List[ApriltagDetectionResult], strategy: TargetChoosingStrategy
+    @staticmethod
+    def selectTarget(
+        tags: List[ApriltagDetectionResult],
+        strategy: TargetChoosingStrategy,
+        frame_center: Tuple[float, float],
     ) -> Optional[ApriltagDetectionResult]:
-        if not tags:
+        if not tags or strategy == TargetChoosingStrategy.NoTarget:
             return None
 
         match strategy:
-            case TargetChoosingStrategy.NoTarget:
-                return None
             case TargetChoosingStrategy.LargestArea:
                 return max(tags, key=lambda tag: tag.detection.area)
-
             case TargetChoosingStrategy.ClosestCenter:
-                resolution = self.getResolution()
-                frame_center = resolution[0] / 2, resolution[1] / 2
-
                 return min(
-                    tags, key=lambda tag: math.dist(tag.detection.center, frame_center)
+                    tags,
+                    key=lambda tag: math.dist(tag.detection.center, frame_center),
                 )
-
             case TargetChoosingStrategy.Highest:
                 return min(tags, key=lambda tag: tag.detection.center[1])
-
             case TargetChoosingStrategy.Lowest:
                 return max(tags, key=lambda tag: tag.detection.center[1])
 
         return None
+
+    def getTarget(
+        self, tags: List[ApriltagDetectionResult], strategy: TargetChoosingStrategy
+    ) -> Optional[ApriltagDetectionResult]:
+        resolution = self.getResolution()
+        return self.selectTarget(tags, strategy, (resolution[0] / 2, resolution[1] / 2))
 
     def processFrame(self, img, timestamp: float) -> FrameResult:
         # Convert image to grayscale for detection
@@ -577,15 +579,7 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             self.__tagFilterSet = frozenset(filterValue) if filterValue else None
         tags = filterTagsByIds(detections, self.__tagFilterSet)
 
-        if not detections:
-            if self.__hadResults:
-                self.__hadResults = False
-                self.setDataValue("hasResults", False)
-                self.setResults(None)
-            return img
-
         self.tagEstimates.clear()
-
         for tag in tags:
             self.processTag(tag, timestamp)
 
@@ -625,25 +619,29 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             processedTags=usableTags,
         )
 
-        if not tags:
+        target = self.selectTarget(
+            self.tagEstimates,
+            TargetChoosingStrategy(self.getSetting(self.settings.target_strategy)),
+            (cropped.shape[1] / 2, cropped.shape[0] / 2),
+        )
+        self.processTarget(target)
+
+        if not self.tagEstimates:
             if self.__hadResults:
                 self.__hadResults = False
                 self.setDataValue("hasResults", False)
-                self.setResults(None)
+            self.setResults(None)
             return img
 
         if not self.__hadResults:
             self.__hadResults = True
             self.setDataValue("hasResults", True)
+
         result = ApriltagResult(
             cameraPoseEstimate,
             self.tagEstimates,
-            self.getTarget(
-                self.tagEstimates,
-                TargetChoosingStrategy(self.getSetting(self.settings.target_strategy)),
-            ),
+            target,
         )
-        self.processTarget(result.target)
         self.setResults(ApriltagsJson.toDict(result))  # TODO: Rate Limit NT
 
         return img
@@ -660,36 +658,33 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
         self.tagEstimates.append(ApriltagDetectionResult(tag, timestamp))
 
     def processTarget(self, target: Optional[ApriltagDetectionResult]) -> None:
-        if target is None:
-            return
-
-        tag = target.detection
+        tagID = target.detection.tagID if target is not None else -1
 
         # Only publish when the value actually changes; this key would otherwise
         # be re-sent (and serialized to NetworkTables + the UI) for every tag on
-        # every frame.
-        if tag.tagID != self.__lastTagID:
-            self.__lastTagID = tag.tagID
-            self.setDataValue(self.kTagIDKey, tag.tagID)
+        # every frame. Publish -1 when no target is selected so stale IDs are cleared.
+        if tagID != self.__lastTagID:
+            self.__lastTagID = tagID
+            self.setDataValue(self.kTagIDKey, tagID)
 
 
 class ApriltagsJson:
     @classmethod
-    def toDict(cls, result: ApriltagResult) -> Dict[str, Any]:
-        tags: List[dict] = []
+    def _tagToDict(cls, tag: ApriltagDetectionResult) -> Dict[str, Any]:
+        return {  # TODO: Expose settings to choose what values to send
+            ApriltagPipeline.kTagIDKey: tag.detection.tagID,
+            ApriltagPipeline.kHammingKey: tag.detection.hamming,
+            ApriltagPipeline.kTagCenterKey: tag.detection.center,
+        }
 
-        for tag in result.tagDetections:
-            tag: ApriltagDetectionResult = tag
-            tags.append(  # TODO: Expose settings to choose what values to send
-                {
-                    ApriltagPipeline.kTagIDKey: tag.detection.tagID,
-                    ApriltagPipeline.kHammingKey: tag.detection.hamming,
-                    ApriltagPipeline.kTagCenterKey: tag.detection.center,
-                }
-            )
+    @classmethod
+    def toDict(cls, result: ApriltagResult) -> Dict[str, Any]:
+        tags: List[dict] = [cls._tagToDict(tag) for tag in result.tagDetections]
 
         return {
-            "target": result.target,
+            "target": cls._tagToDict(result.target)
+            if result.target is not None
+            else None,
             ApriltagPipeline.kCameraPoseEstimateKey: result.cameraPoseEstimate.cameraPoseEstimate
             if result.cameraPoseEstimate is not None
             else None,
