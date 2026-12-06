@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import lru_cache
@@ -15,9 +16,11 @@ from typing import (
     Iterable,
     List,
     Optional,
+    Tuple,
     Type,
     TypeVar,
     Union,
+    cast,
     overload,
 )
 
@@ -110,6 +113,19 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         self._ntDataTable = None
         self._ntPublishers = {}
         self._wsCoalesceKeys: Dict[str, tuple[int, int, Hashable]] = {}
+        self._resolutionCache: Optional[Tuple[str, Resolution]] = None
+        # Camera workers publish results while the command/NT threads rebind
+        # pipelines and clear these caches. One reentrant lock keeps publisher
+        # creation, close and use serialized without blocking message encoding.
+        self._ntLock = threading.RLock()
+
+        # Per-frame result metadata. The runtime updates these before each
+        # processFrame() call so setResults() can wrap every published result in
+        # a sequence/timestamp envelope, and publish every frame even when the
+        # pipeline reports no detections.
+        self._frameSequence: int = 0
+        self._frameTimestamp: float = 0.0
+        self._resultPublishedThisFrame: bool = False
 
     def bind(self, cameraIndex: CameraID, camera: SynapseCamera):
         self.invalidateCachedEntries()
@@ -121,6 +137,23 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
     def processFrame(self, img, timestamp: float) -> PipelineProcessFrameResult:
         pass
 
+    def _beginFrame(self, timestamp: float, sequence: int) -> None:
+        """Reset per-frame result state before ``processFrame`` runs.
+
+        The runtime calls this for every frame. Pipelines may call
+        ``setResults(None)`` to explicitly publish an empty result, but if they
+        publish nothing at all the runtime will emit an empty-frame envelope so
+        consumers can distinguish "no detections" from "no new data".
+        """
+        self._frameTimestamp = timestamp
+        self._frameSequence = sequence
+        self._resultPublishedThisFrame = False
+
+    def _finalizeFrameResult(self) -> None:
+        """Publish an empty envelope if the pipeline produced no result."""
+        if not self._resultPublishedThisFrame:
+            self._publishResultEnvelope(None)
+
     def close(self) -> None:
         """Release resources owned by this pipeline.
 
@@ -130,17 +163,18 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         self.invalidateCachedEntries()
 
     def invalidateCachedEntries(self) -> None:
-        for pub in self._ntPublishers.values():
-            try:
-                close = getattr(pub, "close", None)
-                if close is not None:
-                    close()
-                else:
-                    del pub
-            except Exception:
-                pass
-        self._ntPublishers.clear()
-        self._ntDataTable = None
+        with self._ntLock:
+            publishers = list(self._ntPublishers.values())
+            self._ntPublishers.clear()
+            self._ntDataTable = None
+            self._wsCoalesceKeys.clear()
+            for pub in publishers:
+                try:
+                    close = getattr(pub, "close", None)
+                    if close is not None:
+                        close()
+                except Exception:
+                    pass
 
     def _getDataTable(self) -> Optional[NetworkTable]:
         if not self.ntTable:
@@ -173,7 +207,10 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
                 return "string[]"
         raise TypeError(f"Unsupported NT type: {type(value)}")
 
-    def _getPublisher(self, key: str, typeString: str) -> Optional[GenericPublisher]:
+    def _getPublisherLocked(
+        self, key: str, typeString: str
+    ) -> Optional[GenericPublisher]:
+        """Return a publisher with ``_ntLock`` already held by the caller."""
         pub = self._ntPublishers.get(key)
         if pub:
             return pub
@@ -187,8 +224,12 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         self._ntPublishers[key] = pub
         return pub
 
+    def _getPublisher(self, key: str, typeString: str) -> Optional[GenericPublisher]:
+        with self._ntLock:
+            return self._getPublisherLocked(key, typeString)
+
     def setDataValue(self, key: str, value: Any, isMsgpack: bool = False) -> None:
-        if value == bytes():
+        if isinstance(value, bytes) and not value:
             parsed = bytes()
         elif isinstance(value, (bytes, int, float, str, bool)):
             parsed = value
@@ -198,16 +239,18 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
             parsed = parsePipelineResult(value)
 
         typeString = self._ntTypeString(parsed, isMsgpack)
-        pub = self._getPublisher(key, typeString)
-        if pub:
-            pub.set(_makeNtValue(parsed, isMsgpack=isMsgpack))
-
         ws = WebSocketServer.kInstance
-        if ws and ws.hasClients:
-            try:
-                cameraid = max(self.cameraIndex, 0)
-                pipelineIndex = self.pipelineIndex
-                coalesceKey: Hashable
+
+        with self._ntLock:
+            pub = self._getPublisherLocked(key, typeString)
+            if pub:
+                pub.set(_makeNtValue(parsed, isMsgpack=isMsgpack))
+
+            hasClients = bool(ws and ws.hasClients)
+            cameraid = max(self.cameraIndex, 0)
+            pipelineIndex = self.pipelineIndex
+            coalesceKey: Optional[Hashable] = None
+            if hasClients:
                 cachedKey = self._wsCoalesceKeys.get(key)
                 if (
                     cachedKey is not None
@@ -224,6 +267,8 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
                     )
                     self._wsCoalesceKeys[key] = (cameraid, pipelineIndex, coalesceKey)
 
+        if ws and hasClients and coalesceKey is not None:
+            try:
                 # Build the protobuf only if this value survives coalescing.
                 # Results can be produced much faster than the UI can consume
                 # them; serializing every superseded value would burn CPU without
@@ -244,18 +289,36 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
             except Exception:
                 pass
 
-    def setResults(self, value: TResultType | None) -> None:
-        """Publish the newest result immediately.
+    def _publishResultEnvelope(self, value: Any) -> None:
+        """Publish one frame result envelope to NT and the UI websocket.
 
-        NetworkTables already keeps only the latest value per topic, so every
-        completed result is handed to it as soon as it is available. Adding an
-        application-level interval here would only delay fresh vision data.
+        Every processed frame produces an envelope, including frames with zero
+        detections. The envelope carries capture timestamp and sequence number so
+        clients can queue unread results and reject stale measurements.
         """
+        envelope = {
+            "sequence": int(self._frameSequence),
+            "timestamp": float(self._frameTimestamp),
+            "data": value,
+        }
         self.setDataValue(
             ResultsTopicKey,
-            serializePipelineResult(value) if value is not None else bytes(),
+            serializePipelineResult(cast(PipelineResult, envelope)),
             isMsgpack=True,
         )
+        # Only mark the frame as published after the write succeeds, so a
+        # failed publish still gets an explicit empty frame from finalization.
+        self._resultPublishedThisFrame = True
+
+    def setResults(self, value: TResultType | None) -> None:
+        """Publish the current frame's result immediately.
+
+        Results are wrapped in a per-frame envelope containing capture timestamp,
+        sequence number, and the pipeline payload. NetworkTables keeps only the
+        latest value per topic, but SynapseLib reads it via a queued subscriber so
+        every frame can be consumed.
+        """
+        self._publishResultEnvelope(value)
 
     @overload
     def getSetting(self, setting: str) -> Optional[Any]: ...
@@ -355,8 +418,14 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
 
     def getResolution(self) -> Resolution:
         resString = self.getCameraSetting(CameraSettings.resolution)
+        cached = self._resolutionCache
+        if cached is not None and cached[0] == resString:
+            return cached[1]
+
         split = resString.split("x")
-        return int(split[0]), int(split[1])
+        resolution = (int(split[0]), int(split[1]))
+        self._resolutionCache = (resString, resolution)
+        return resolution
 
     def getDistCoeffs(self, cameraIndex: CameraID) -> Optional[List[float]]:
         data = GlobalSettings.getCameraConfig(cameraIndex)

@@ -364,7 +364,7 @@ DEFAULT_TOPIC_DOCS = {
     "pipeline": "The selected pipeline index.",
     "record": "The camera recording state.",
     "pipeline_type": "The selected pipeline's type string.",
-    "results": "The latest pipeline results, serialized with MessagePack.",
+    "results": "Per-frame pipeline results envelope, serialized with MessagePack. Contains sequence, timestamp, and data.",
     "captureLatency": "The latest capture latency, in seconds.",
     "processLatency": "The latest processing latency, in seconds.",
 }
@@ -960,7 +960,21 @@ def _java_doc_block(text: str, indent: str) -> str:
     singleLine = f"{indent}/** {text} */\n"
     if len(singleLine.rstrip("\n")) <= JAVA_LINE_LIMIT:
         return singleLine
-    return f"{indent}/**\n{indent} * {text}\n{indent} */\n"
+    words = text.split()
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        candidate = word if not current else f"{current} {word}"
+        if len(f"{indent} * {candidate}") <= JAVA_LINE_LIMIT:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    body = "".join(f"{indent} * {line}\n" for line in lines)
+    return f"{indent}/**\n{body}{indent} */\n"
 
 
 def _java_doc(text: str) -> str:

@@ -4,12 +4,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import cv2
 import numpy as np
+import pytest
 from ntcore import ValueEventData
 from synapse import Pipeline, PipelineSettings
 from synapse.core.pipeline import FrameResult, PipelineResult
@@ -98,6 +100,26 @@ class TestRuntimeManager(unittest.TestCase):
         mock_log.assert_called_once()
         assert "Camera 1" in mock_log.call_args.args[0]
 
+    def test_pipeline_receives_capture_timestamp(self):
+        camera = MagicMock()
+        camera.name = "Camera 0"
+        self.mock_camera_handler.cameraHandles = {0: camera}
+        self.handler.pipelineBindings = {0: 0}
+        pipeline = MagicMock()
+        pipeline.processFrame.return_value = None
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
+        self.handler.sendLatency = MagicMock()
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+        with patch(
+            "synapse.core.runtime_handler.time.perf_counter", return_value=100.0
+        ):
+            self.handler._processAndPublishFrame(0, frame, captureLatency=0.025)
+
+        expectedTimestamp = pytest.approx(99.975)
+        pipeline._beginFrame.assert_called_once_with(expectedTimestamp, 1)
+        assert pipeline.processFrame.call_args.args[1] == expectedTimestamp
+
     def test_fixture_frame_reuses_rotation_destination(self):
         camera = MagicMock()
         self.mock_camera_handler.cameraHandles = {0: camera}
@@ -155,6 +177,104 @@ class TestRuntimeManager(unittest.TestCase):
         assert table.getDoubleTopic.call_count == 2
         publishers["captureLatency"].set.assert_called_with(0.1)
         assert publishers["processLatency"].set.call_args_list[-1].args == (0.3,)
+
+    def test_performance_stats_include_publish_lane_backpressure(self):
+        self.mock_camera_handler.getCameraHandle.return_value = None
+        self.mock_camera_handler.getPublishStats.return_value = {
+            "queued": 1,
+            "dropped": 2,
+            "failed": 3,
+        }
+        self.handler._getPerformanceTracker(0).record(0.0, 0.0, 0.0)
+
+        stats = self.handler.getPerformanceStats(0)
+
+        self.assertEqual(stats["queued_stream_frames"], 1)
+        self.assertEqual(stats["dropped_stream_frames"], 2)
+        self.assertEqual(stats["failed_stream_frames"], 3)
+
+    def test_reported_fps_never_exceeds_camera_limit(self):
+        """A short inter-frame gap must not report an impossible camera FPS."""
+        camera = MagicMock()
+        camera.getVideoMode.return_value.fps = 30
+        camera.getMaxFPS.return_value = 30
+        handle = MagicMock()
+        handle.camera = camera
+        self.mock_camera_handler.cameraHandles = {0: handle}
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=None)
+        self.handler.sendLatency = MagicMock()
+        publishFrame = MagicMock()
+        self.handler.cameraHandler.publishFrame = publishFrame
+
+        clock = {"now": 900.0}
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+        def reportedFps() -> int:
+            return publishFrame.call_args.kwargs["fps"]
+
+        with patch(
+            "synapse.core.runtime_handler.time.perf_counter", lambda: clock["now"]
+        ):
+            for _ in range(30):
+                clock["now"] += 1.0 / 30.0
+                self.handler._processAndPublishFrame(0, frame)
+
+            assert reportedFps() == pytest.approx(30, abs=1)
+
+            # A burst after an idle period used to report 1 / 0.005 = 200 FPS.
+            clock["now"] += 2.0
+            self.handler._processAndPublishFrame(0, frame)
+            clock["now"] += 0.005
+            self.handler._processAndPublishFrame(0, frame)
+
+            assert reportedFps() <= 30
+            assert self.handler.sendLatency.call_args.args[-1] <= 30
+
+            # Slow pipelines lower the rate rather than being masked by the cap.
+            self.handler._frameRateMeters[0].reset()
+            for _ in range(3):
+                clock["now"] += 0.25
+                self.handler._processAndPublishFrame(0, frame)
+            assert reportedFps() <= 5
+
+    def test_reported_fps_follows_video_mode_changes(self):
+        """A mode switch must invalidate the cached physical FPS bound."""
+        camera = MagicMock()
+        camera.getVideoMode.return_value.fps = 30
+        camera.getMaxFPS.return_value = 30
+        handle = MagicMock()
+        handle.camera = camera
+        handle.videoModeGeneration = 0
+        self.mock_camera_handler.cameraHandles = {0: handle}
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=None)
+        self.handler.sendLatency = MagicMock()
+        publishFrame = MagicMock()
+        self.handler.cameraHandler.publishFrame = publishFrame
+
+        clock = {"now": 900.0}
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+        def reportedFps() -> int:
+            return publishFrame.call_args.kwargs["fps"]
+
+        with patch(
+            "synapse.core.runtime_handler.time.perf_counter", lambda: clock["now"]
+        ):
+            for _ in range(30):
+                clock["now"] += 1.0 / 30.0
+                self.handler._processAndPublishFrame(0, frame)
+            assert reportedFps() == pytest.approx(30, abs=1)
+
+            camera.getVideoMode.return_value.fps = 100
+            camera.getMaxFPS.return_value = 100
+            handle.videoModeGeneration = 1
+            # Outlast the one-second measurement window so old 30 FPS samples
+            # are evicted and only the new mode contributes to the estimate.
+            for _ in range(150):
+                clock["now"] += 1.0 / 100.0
+                self.handler._processAndPublishFrame(0, frame)
+            self.assertEqual(self.handler._cameraFpsLimits[0], 100)
+            assert reportedFps() == pytest.approx(100, abs=5)
 
     def test_setup_calls_all_components(self):
         with (
@@ -305,6 +425,30 @@ class TestRuntimeManager(unittest.TestCase):
         assert self.handler._ntListeners == [10]
         assert self.handler._ntListenerKeys == {(0, "settings", "brightness"): 10}
 
+    def test_concurrent_nt_listener_registration_is_deduplicated(self):
+        entry = MagicMock()
+        start = threading.Barrier(8)
+
+        def register() -> None:
+            start.wait()
+            self.handler._addNtListener(
+                entry, 1, lambda event: None, key=(0, "settings", "brightness")
+            )
+
+        with patch(
+            "synapse.core.runtime_handler.NetworkTableInstance.getDefault"
+        ) as nt:
+            nt.return_value.addListener.return_value = 10
+            threads = [threading.Thread(target=register) for _ in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=5)
+                assert not thread.is_alive()
+
+        assert nt.return_value.addListener.call_count == 1
+        assert self.handler._ntListeners == [10]
+
     def test_pipeline_nt_listener_binds_each_camera_index(self):
         self.mock_camera_handler.cameraHandles = {0: MagicMock(), 1: MagicMock()}
         self.handler.pipelineHandler.defaultPipelineIndexes = {0: 0, 1: 1}
@@ -400,6 +544,121 @@ class TestRuntimeManager(unittest.TestCase):
         self.handler.cleanup()
 
         self.mock_camera_handler.cleanup.assert_called_once()
+
+    def test_cleanup_stops_camera_scanner_before_releasing_resources(self):
+        calls = MagicMock()
+        calls.attach_mock(self.mock_camera_handler.stopCameraScanning, "stopScanning")
+        calls.attach_mock(self.mock_camera_handler.cleanup, "cleanup")
+
+        self.handler.cleanup()
+
+        self.assertEqual(calls.mock_calls, [call.stopScanning(), call.cleanup()])
+
+    def test_late_camera_addition_does_not_start_worker_after_cleanup(self):
+        addCamera = self.mock_camera_handler.onAddCamera.add.call_args_list[0][0][0]
+
+        self.handler.cleanup()
+        addCamera(0, "late", MagicMock())
+
+        self.assertNotIn(0, self.handler.cameraManagementThreads)
+
+    def test_camera_buffer_is_borrowed_when_pipeline_returns_the_same_frame(self):
+        handle = MagicMock()
+        handle.takeLease.return_value = (7, 1)
+        self.mock_camera_handler.cameraHandles = {0: handle}
+        self.mock_camera_handler.publishFrame.return_value = True
+        self.handler.pipelineBindings = {0: 0}
+        self.handler.sendLatency = MagicMock()
+        pipeline = MagicMock()
+        pipeline.processFrame.return_value = None
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+        self.handler._processAndPublishFrame(0, frame)
+
+        handle.takeLease.assert_called_once_with()
+        assert self.mock_camera_handler.publishFrame.call_args.kwargs["lease"] == (7, 1)
+        handle.returnLease.assert_not_called()
+
+    def test_derived_frame_is_not_borrowed_from_the_camera_pool(self):
+        handle = MagicMock()
+        handle.takeLease.return_value = (7, 1)
+        self.mock_camera_handler.cameraHandles = {0: handle}
+        self.mock_camera_handler.publishFrame.return_value = False
+        self.handler.pipelineBindings = {0: 0}
+        self.handler.sendLatency = MagicMock()
+        pipeline = MagicMock()
+        pipeline.processFrame.return_value = None
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
+        derived = np.ones((4, 4, 3), dtype=np.uint8)
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+        with patch.object(self.handler, "handleResults", return_value=derived):
+            self.handler._processAndPublishFrame(0, frame)
+
+        handle.takeLease.assert_not_called()
+        assert self.mock_camera_handler.publishFrame.call_args.kwargs["lease"] is None
+
+    def test_rotated_fixture_frame_is_not_borrowed_from_the_camera_pool(self):
+        handle = MagicMock()
+        handle.takeLease.return_value = (7, 1)
+        self.mock_camera_handler.cameraHandles = {0: handle}
+        self.mock_camera_handler.publishFrame.return_value = False
+        self.handler.pipelineBindings = {0: 0}
+        self.handler.sendLatency = MagicMock()
+        pipeline = MagicMock()
+        pipeline.processFrame.return_value = None
+        cameraSettings = MagicMock()
+        cameraSettings.getSetting.side_effect = lambda key: (
+            90 if key == CameraSettings.orientation.key else None
+        )
+        pipeline.getCameraSettings.return_value = cameraSettings
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+
+        self.handler._processAndPublishFrame(0, frame)
+
+        handle.takeLease.assert_not_called()
+        assert self.mock_camera_handler.publishFrame.call_args.kwargs["lease"] is None
+
+    def test_untransferred_lease_is_returned_after_throttled_publication(self):
+        handle = MagicMock()
+        handle.takeLease.return_value = (7, 1)
+        self.mock_camera_handler.cameraHandles = {0: handle}
+        self.mock_camera_handler.publishFrame.return_value = False
+        self.handler.pipelineBindings = {0: 0}
+        self.handler.sendLatency = MagicMock()
+        pipeline = MagicMock()
+        pipeline.processFrame.return_value = None
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
+        frame = np.zeros((4, 4, 3), dtype=np.uint8)
+
+        self.handler._processAndPublishFrame(0, frame)
+
+        handle.returnLease.assert_called_once_with((7, 1))
+
+    def test_metrics_worker_survives_a_sensor_failure(self):
+        manager = MagicMock()
+        manager.getCpuTemp.side_effect = [RuntimeError("sensor offline"), 42.0]
+
+        with (
+            patch("synapse.hardware.metrics.MetricsManager", return_value=manager),
+            patch("synapse.core.runtime_handler.NetworkTableInstance.getDefault"),
+            patch.object(WebSocketServer, "kInstance", None),
+        ):
+            self.handler.startMetricsThread()
+            thread = self.handler.metricsThread
+            assert thread is not None
+
+            deadline = time.monotonic() + 2.0
+            while manager.getCpuTemp.call_count < 2 and time.monotonic() < deadline:
+                time.sleep(0.005)
+
+            self.handler.requestStop()
+            thread.join(timeout=2.0)
+
+        assert manager.getCpuTemp.call_count >= 2
+        assert not thread.is_alive()
 
 
 class TestHandleFramePublishing(unittest.TestCase):

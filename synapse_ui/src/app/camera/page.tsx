@@ -17,19 +17,30 @@ export default function CameraConfigPage() {
   const [selectedCamera, setSelectedCamera] = useState<CameraProto | undefined>(
     undefined,
   );
-  const [selectedCameraIndex, setSelectedCameraIndex] = useState<number>(0);
+  const [selectedCameraIndex, setSelectedCameraIndex] = useState<number | null>(
+    null,
+  );
 
   useEffect(() => {
-    if (selectedCameraIndex !== undefined) {
+    if (!cameras || cameras.size === 0) return;
+    const keys = Array.from(cameras.keys());
+    if (selectedCameraIndex !== null && cameras.has(selectedCameraIndex)) {
       setSelectedCamera(cameras.get(selectedCameraIndex));
+      return;
     }
+    const nextIndex = keys[keys.length - 1];
+    setSelectedCameraIndex(nextIndex);
+    setSelectedCamera(cameras.get(nextIndex));
   }, [cameras, selectedCameraIndex]);
 
   useEffect(() => {
     document.title = "Synapse Client";
   }, []);
 
-  const cameraPerformance = cameraperformance?.get(selectedCameraIndex);
+  const cameraPerformance =
+    selectedCameraIndex === null
+      ? undefined
+      : cameraperformance?.get(selectedCameraIndex);
 
   return (
     <div

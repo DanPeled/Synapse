@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import copy
 import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from typing import (
     List,
     Optional,
     Set,
+    Tuple,
     TypeVar,
     Union,
     cast,
@@ -55,6 +57,10 @@ SettingsValue = Any
 
 SettingsMap = Dict[str, SettingsValue]
 TSettingValueType = TypeVar("TSettingValueType")
+
+# Sentinel used by SettingsCollection.getSetting to distinguish a missing key
+# from a setting whose value is None.
+_MISSING_VALUE = object()
 
 
 @dataclass
@@ -1187,14 +1193,35 @@ class SettingsCollection:
         return self._settingsApi.settings
 
     def _initializeSettings(self):
-        """Initialize declared settings by inspecting class-level attributes."""
-        for attrName in dir(self.__class__):
-            if not attrName.startswith("_"):
-                attrValue = getattr(self.__class__, attrName)
-                if isinstance(attrValue, Setting):
-                    if attrValue.key != attrName:
-                        attrValue.key = attrName
-                    self.addSetting(attrValue, attrName)
+        """Initialize declared settings by inspecting class-level attributes.
+
+        Class attributes are templates. Registering them directly would let
+        ``fromCamera()`` on one camera rewrite the constraints of every other
+        camera while those settings are being serialized on another thread.
+        """
+        ordered_names: List[str] = []
+        by_name: Dict[str, Setting] = {}
+        for cls in reversed(self.__class__.__mro__):
+            for attrName, attrValue in cls.__dict__.items():
+                if attrName.startswith("_") or not isinstance(attrValue, Setting):
+                    continue
+                if attrName not in by_name:
+                    ordered_names.append(attrName)
+                by_name[attrName] = attrValue
+
+        for attrName in ordered_names:
+            attrValue = by_name[attrName]
+            # Keep the class template's key usable as a descriptor in
+            # call sites like ``getCameraSetting(CameraSettings.resolution)``.
+            # Constraints stay per-instance, so ``fromCamera`` can no
+            # longer rewrite another camera's limits.
+            if attrValue.key != attrName:
+                attrValue.key = attrName
+            instanceSetting = copy.copy(attrValue)
+            instanceSetting.constraint = copy.copy(attrValue.constraint)
+            instanceSetting.key = attrName
+            setattr(self, attrName, instanceSetting)
+            self.addSetting(instanceSetting, attrName)
 
     def addSetting(self, setting: Setting, name: str):
         self._settingsApi.addSetting(setting)
@@ -1219,8 +1246,12 @@ class SettingsCollection:
             Optional[Any]: Value if found, otherwise None or default.
         """
         key = setting if isinstance(setting, str) else setting.key
-        if key in self._settingsApi.settings.keys():
-            return self._settingsApi.getValue(key)
+        # Values is the authoritative map and is updated for every registered
+        # setting, so a single lookup replaces a membership test plus a second
+        # dict access. This method is called several times per processed frame.
+        value = self._settingsApi.values.get(key, _MISSING_VALUE)
+        if value is not _MISSING_VALUE:
+            return value
         err(f"'{self.__class__.__name__}' object has no setting '{key}'")
         return None if isinstance(setting, str) else setting.defaultValue
 
@@ -1371,8 +1402,22 @@ def setEntryValue(entry: NetworkTableEntry, value):
         raise ValueError("Unsupported type")
 
 
+def _parseResolutionKey(value: object) -> Optional[Tuple[int, int]]:
+    if not isinstance(value, str):
+        return None
+    try:
+        widthText, heightText = value.lower().split("x", 1)
+        width, height = int(widthText), int(heightText)
+    except ValueError:
+        return None
+    if width <= 0 or height <= 0:
+        return None
+    return width, height
+
+
 class CameraSettings(SettingsCollection):
     kCameraPropsCategory = "<Camera/> Camera Properties"
+    _preferredResolution = "1920x1080"
 
     brightness = settingField(
         NumberConstraint(0, 100),
@@ -1420,7 +1465,7 @@ class CameraSettings(SettingsCollection):
                 "320x180",
             ]
         ),
-        default="1920x1080",
+        default=_preferredResolution,
         category=kCameraPropsCategory,
         description="Camera Resolution",
     )
@@ -1443,13 +1488,13 @@ class CameraSettings(SettingsCollection):
                 propMeta, CameraPropKeys.kBrightness.value
             )
             self.saturation.constraint = getPropNumberConstraint(
-                propMeta, CameraPropKeys.kBrightness.value
+                propMeta, CameraPropKeys.kSaturation.value
             )
             self.sharpness.constraint = getPropNumberConstraint(
-                propMeta, CameraPropKeys.kBrightness.value
+                propMeta, CameraPropKeys.kSharpness.value
             )
             self.gain.constraint = getPropNumberConstraint(
-                propMeta, CameraPropKeys.kBrightness.value
+                propMeta, CameraPropKeys.kGain.value
             )
             for prop in camera.getProperties():
                 if (
@@ -1463,11 +1508,45 @@ class CameraSettings(SettingsCollection):
                     continue
                 self.generateSettingFromProp(prop)
 
-        self.resolution.constraint = EnumeratedConstraint(
-            options=list(
-                set(map(lambda s: f"{s[0]}x{s[1]}", camera.getSupportedResolutions()))
+        self._updateResolutionConstraint(camera)
+
+    def _updateResolutionConstraint(self, camera: SynapseCamera) -> None:
+        supportedResolutions = list(
+            dict.fromkeys(
+                f"{width}x{height}"
+                for width, height in camera.getSupportedResolutions()
             )
         )
+        if not supportedResolutions:
+            return
+
+        supported = set(supportedResolutions)
+        defaultResolution = type(self)._preferredResolution
+        if defaultResolution not in supported:
+            preferredSize = _parseResolutionKey(defaultResolution) or (1920, 1080)
+            targetArea = preferredSize[0] * preferredSize[1]
+
+            def distance(option: str) -> Tuple[int, int, int, str]:
+                size = _parseResolutionKey(option)
+                if size is None:
+                    return (2**63 - 1, 2**63 - 1, 2**63 - 1, option)
+                return (
+                    abs(size[0] * size[1] - targetArea),
+                    abs(size[0] - preferredSize[0]),
+                    abs(size[1] - preferredSize[1]),
+                    option,
+                )
+
+            defaultResolution = min(supportedResolutions, key=distance)
+
+        # The default and the live value must both be valid options. Otherwise
+        # the UI receives a default/current resolution that cannot be selected
+        # for this camera, and binding the pipeline leaves the stale value in
+        # NetworkTables even though the camera was switched to a real mode.
+        self.resolution.defaultValue = defaultResolution
+        self.resolution.constraint = EnumeratedConstraint(options=supportedResolutions)
+        if self.getAPI().getValue(self.resolution.key) not in supported:
+            self._settingsApi.setValue(self.resolution.key, defaultResolution)
 
 
 class PipelineSettings(SettingsCollection):

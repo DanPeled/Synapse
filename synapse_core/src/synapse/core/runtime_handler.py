@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import faulthandler
+import math
 import os
 import tempfile
 import threading
@@ -11,7 +12,7 @@ import time
 import traceback
 from asyncio import Queue
 from pathlib import Path
-from typing import Any, Dict, Final, Iterable, List, Optional, Tuple, TypeAlias
+from typing import Any, Dict, Final, Iterable, List, Optional, Tuple, TypeAlias, cast
 
 import cv2
 import numpy as np
@@ -47,7 +48,7 @@ from .camera_handler import CameraHandler
 from .config import Config, NetworkConfig, yaml
 from .lifecycle import joinThread
 from .nt_keys import NTKeys
-from .performance import CameraPerformanceTracker
+from .performance import CameraPerformanceTracker, FrameRateMeter
 from .pipeline import (
     FrameResult,
     Pipeline,
@@ -69,6 +70,9 @@ def sendWebUIIP():
 SettingChangedCallback: TypeAlias = Callback[[str, Any, CameraID]]
 DEFAULT_PIPELINE_FOR_NEW_CAMERA: Final[PipelineID] = 0
 METRICS_INTERVAL_SECONDS: Final[float] = 1.0
+# FPS is reported at most once per second by sendLatency; use the same span
+# for the measurement window so the published value describes that interval.
+FRAME_FPS_WINDOW_SECONDS: Final[float] = 1.0
 _ROTATIONS: Final[dict[int, int]] = {
     90: cv2.ROTATE_90_CLOCKWISE,
     180: cv2.ROTATE_180,
@@ -116,6 +120,35 @@ def _metricsMonotonic() -> float:
     return time.monotonic()
 
 
+def _cameraFpsLimit(handle: CameraHandle) -> Optional[float]:
+    """Best known physical frame-rate bound for a camera, if available.
+
+    Prefer the active video mode: a 120 FPS sensor configured for 30 FPS must
+    not be allowed to report 120. ``getMaxFPS()`` is the fallback for backends
+    that do not expose a usable mode.
+    """
+    candidates: List[float] = []
+    for getter in (lambda: handle.camera.getVideoMode().fps, handle.camera.getMaxFPS):
+        try:
+            fps = float(getter())
+        except Exception:
+            continue
+        if math.isfinite(fps) and fps > 0:
+            candidates.append(fps)
+    return min(candidates) if candidates else None
+
+
+def _cameraModeGeneration(handle: CameraHandle) -> int:
+    """Return a camera's mode generation, or 0 for backends without one."""
+    try:
+        generation = handle.videoModeGeneration
+    except Exception:
+        return 0
+    if isinstance(generation, bool) or not isinstance(generation, int):
+        return 0
+    return generation
+
+
 class RuntimeManager:
     """
     Handles the loading, configuration, and runtime execution of vision pipelines
@@ -146,10 +179,13 @@ class RuntimeManager:
         self.cameraViewIDs: Dict[CameraID, str] = {}
         self.propPubs: Dict[Tuple[CameraID, str], Publisher] = {}
         self._latencyPubs: Dict[Tuple[CameraID, str], DoublePublisher] = {}
-        self._lastFrameTime: dict[CameraID, float] = {}
+        self._frameRateMeters: Dict[CameraID, FrameRateMeter] = {}
+        self._cameraFpsLimits: Dict[CameraID, float] = {}
+        self._cameraFpsLimitGenerations: Dict[CameraID, int] = {}
         self._lastLatencyReportTime: dict[CameraID, float] = {}
         self._performanceLock = threading.Lock()
         self._performanceTrackers: Dict[CameraID, CameraPerformanceTracker] = {}
+        self._frameSequence: Dict[CameraID, int] = {}
         self._frameFixtureCache: Dict[
             CameraID, Tuple[Any, int, Tuple[int, int], int, np.ndarray]
         ] = {}
@@ -157,10 +193,12 @@ class RuntimeManager:
         # every camera frame. This reports the first failure per camera, then
         # periodic counts.
         self._pipelineErrorThrottle = log.ExceptionThrottle()
+        self._metricsErrorThrottle = log.ExceptionThrottle()
         self.frameQueues: Dict[CameraID, Queue] = {}
         self.cameraManagementThreads: Dict[CameraID, threading.Thread] = {}
         self._ntListeners: List[int] = []
         self._ntListenerKeys: Dict[Tuple[CameraID, str, str], int] = {}
+        self._ntListenerLock = threading.Lock()
 
         # ``running`` is set while the runtime should keep going. ``stopped`` is
         # the inverse, so worker loops can block until shutdown is requested.
@@ -206,11 +244,18 @@ class RuntimeManager:
         self._saveDebounceSeconds = SAVE_DEBOUNCE_SECONDS
 
         def onAddCamera(cameraID: CameraID, name: str, handle: CameraHandle):
+            with self._cleanupLock:
+                if self._cleanedUp:
+                    return
             # Trackers are long-lived, so create them before the process thread
             # starts. The hot path can then record without a global lock.
             with self._performanceLock:
                 self._performanceTrackers.setdefault(
                     cameraID, CameraPerformanceTracker()
+                )
+                self._frameRateMeters.setdefault(
+                    cameraID,
+                    FrameRateMeter(windowSeconds=FRAME_FPS_WINDOW_SECONDS),
                 )
             if cameraID not in self.pipelineBindings:
                 self.pipelineBindings[cameraID] = DEFAULT_PIPELINE_FOR_NEW_CAMERA
@@ -231,8 +276,11 @@ class RuntimeManager:
 
             thread = threading.Thread(target=self.processCamera, args=(cameraID,))
             thread.daemon = True
-            thread.start()
-            self.cameraManagementThreads[cameraID] = thread
+            with self._cleanupLock:
+                if self._cleanedUp:
+                    return
+                thread.start()
+                self.cameraManagementThreads[cameraID] = thread
 
         self.cameraHandler.onAddCamera.add(onAddCamera)
         self.cameraHandler.onAddCamera.add(self.pipelineHandler.onAddCamera)
@@ -318,30 +366,49 @@ class RuntimeManager:
                 .publish()
             )
 
+            lastMetrics = [0.0] * 8
+
             while self.running.is_set():
                 cycleStart = _metricsMonotonic()
 
-                cpuTemp = metricsManager.getCpuTemp()
-                # Pass the cycle start so the CPU sample uses an explicit
-                # timestamp instead of relying on psutil's blocking interval.
-                cpuUsage = metricsManager.sampleCpuUtilization(now=cycleStart)
-                memory = metricsManager.getMemory()
-                uptime = metricsManager.getUptime()
-                gpuMemorySplit = metricsManager.getGPUMemorySplit()
-                usedRam = metricsManager.getUsedRam()
-                usedDiskPct = metricsManager.getUsedDiskPct()
-                npuUsage = metricsManager.getNpuUsage()
+                try:
+                    cpuTemp = metricsManager.getCpuTemp()
+                    # Pass the cycle start so the CPU sample uses an explicit
+                    # timestamp instead of relying on psutil's blocking interval.
+                    cpuUsage = metricsManager.sampleCpuUtilization(now=cycleStart)
+                    memory = metricsManager.getMemory()
+                    uptime = metricsManager.getUptime()
+                    gpuMemorySplit = metricsManager.getGPUMemorySplit()
+                    usedRam = metricsManager.getUsedRam()
+                    usedDiskPct = metricsManager.getUsedDiskPct()
+                    npuUsage = metricsManager.getNpuUsage()
 
-                metrics = [
-                    cpuTemp,
-                    cpuUsage,
-                    memory,
-                    uptime,
-                    gpuMemorySplit,
-                    usedRam,
-                    usedDiskPct,
-                    npuUsage,
-                ]
+                    lastMetrics = [
+                        cpuTemp,
+                        cpuUsage,
+                        memory,
+                        uptime,
+                        gpuMemorySplit,
+                        usedRam,
+                        usedDiskPct,
+                        npuUsage,
+                    ]
+                except Exception as error:
+                    # A single unavailable sensor must not kill metrics
+                    # reporting for the rest of the runtime's lifetime.
+                    detail = self._metricsErrorThrottle.exceptionDetail(
+                        "metrics",
+                        error,
+                        lambda error=error: "".join(
+                            traceback.format_exception(
+                                type(error), error, error.__traceback__
+                            )
+                        ),
+                    )
+                    if detail is not None:
+                        log.warn(f"Metrics collection failed: {detail}")
+
+                metrics = lastMetrics
 
                 ws = WebSocketServer.kInstance
                 if ws is not None and ws.hasClients:
@@ -366,7 +433,8 @@ class RuntimeManager:
                         pass
 
                 try:
-                    entry.set(metrics)
+                    numericMetrics: List[Any] = [float(value) for value in metrics]
+                    entry.set(cast(List[Any], numericMetrics))
                 except Exception:
                     pass
 
@@ -615,6 +683,11 @@ class RuntimeManager:
             cameraIndex=cameraIndex,
             pipeline_config=settings,
         )
+        # Pipeline setup can change the camera's video mode; refresh the
+        # physical bound used to sanity-check reported FPS.
+        handle = self.cameraHandler.getCameraHandle(cameraIndex)
+        if handle is not None:
+            self._refreshCameraFpsLimit(cameraIndex, handle)
         self.onPipelineChanged.call(pipelineIndex, cameraIndex)
         log.info(f"Set pipeline #{pipelineIndex} for camera ({cameraIndex})")
 
@@ -662,6 +735,8 @@ class RuntimeManager:
         except Exception:
             maxFps = 30.0
 
+        self._refreshCameraFpsLimit(cameraIndex, handle)
+
         try:
             log.info(
                 f"Started {getattr(handle, 'name', cameraIndex)} loop (maxFPS={maxFps})"
@@ -670,6 +745,7 @@ class RuntimeManager:
             pass
 
         while self.running.is_set():
+            transferredLease = False
             try:
                 # CameraHandle's producer owns connection checks and its own
                 # bounded retry delay. Checking again here only adds a native
@@ -688,39 +764,39 @@ class RuntimeManager:
                         # Try again quickly without going to no-signal
                         time.sleep(0.002)
                         continue
-                    try:
-                        self._processAndPublishFrame(cameraIndex, frame, captureLatency)
-                    except Exception:
-                        pass
+
+                    transferredLease = self._processAndPublishFrame(
+                        cameraIndex, frame, captureLatency
+                    )
                 finally:
-                    # Always return the buffer so a slow pipeline cannot cause
-                    # the capture thread to overwrite the frame in use.
-                    handle.releaseFrame()
+                    if not transferredLease:
+                        handle.releaseFrame()
             except Exception:
                 time.sleep(0.002)
 
     def _processAndPublishFrame(
         self, cameraIndex: CameraID, frame: Frame, captureLatency: float = 0.0
-    ):
+    ) -> bool:
         camera_handles = self.cameraHandler.cameraHandles
         handle = camera_handles[cameraIndex]
 
         now = time.perf_counter()
 
-        # ---- Camera FPS (frame-to-frame) ----
-        lastTime = self._lastFrameTime.get(cameraIndex)
-        if lastTime is not None:
-            frameInterval = now - lastTime
-            if frameInterval > 0:
-                cameraFps = 1.0 / frameInterval
-            else:
-                cameraFps = 0.0
-        else:
-            cameraFps = 0.0
-        self._lastFrameTime[cameraIndex] = now
+        # ---- Camera FPS (windowed, bounded by the camera's mode) ----
+        # A single frame-to-frame interval can be arbitrarily short after a
+        # stall or mode switch, so a 30 FPS camera could report 100+ FPS.
+        # Count intervals over a full monotonic window instead and clip to the
+        # active mode's rate, which is a hard physical bound.
+        limit = self._refreshCameraFpsLimit(cameraIndex, handle)
+        meter = self._frameRateMeters.get(cameraIndex)
+        if meter is None:
+            meter = FrameRateMeter(windowSeconds=FRAME_FPS_WINDOW_SECONDS)
+            self._frameRateMeters[cameraIndex] = meter
+        cameraFps = meter.record(now, limit=limit)
 
         # ---- Processing latency ----
         processStart = now
+        cameraFrame = frame
 
         pipeline_bindings = self.pipelineBindings
         pipeline = self.pipelineHandler.getPipeline(
@@ -733,8 +809,17 @@ class RuntimeManager:
 
         processedFrame = frame
         if pipeline is not None:
+            sequence = self._frameSequence.get(cameraIndex, 0) + 1
+            self._frameSequence[cameraIndex] = sequence
+            # Keep the original capture time on the result, rather than the
+            # slightly later processing start. Pose estimators use this to
+            # account for vision latency, so it must describe the frame.
+            frameTimestamp = max(0.0, processStart - captureLatency)
             try:
-                result = pipeline.processFrame(frame, processStart)
+                begin = getattr(pipeline, "_beginFrame", None)
+                if callable(begin):
+                    begin(frameTimestamp, sequence)
+                result = pipeline.processFrame(frame, frameTimestamp)
                 out = self.handleResults(result, cameraIndex)
                 if out is not None:
                     processedFrame = out
@@ -746,6 +831,16 @@ class RuntimeManager:
                     log.err(
                         f"Pipeline error for camera {getattr(handle, 'name', cameraIndex)}: {detail}"
                     )
+            finally:
+                finalize = getattr(pipeline, "_finalizeFrameResult", None)
+                if callable(finalize):
+                    try:
+                        finalize()
+                    except Exception as e:
+                        log.err(
+                            f"Failed to finalize pipeline result for camera "
+                            f"{getattr(handle, 'name', cameraIndex)}: {e}"
+                        )
 
         processEnd = time.perf_counter()
         processLatency = processEnd - processStart
@@ -760,10 +855,30 @@ class RuntimeManager:
         except Exception:
             pass
 
+        # Only a frame that is still the camera's own buffer can be borrowed.
+        # The orientation fixture replaces ``frame`` with a reusable rotated
+        # destination, so compare against the original camera buffer rather
+        # than the possibly rebound local. Pipelines and fixtures that return
+        # a derived array must be copied by the publish lane while the original
+        # lease is still held by this worker.
+        lease = None
+        if processedFrame is cameraFrame:
+            takeLease = getattr(handle, "takeLease", None)
+            if takeLease is not None:
+                lease = takeLease()
+
+        transferredLease = False
         try:
-            self.cameraHandler.publishFrame(processedFrame, handle, fps=int(cameraFps))
+            transferredLease = self.cameraHandler.publishFrame(
+                processedFrame, handle, fps=int(cameraFps), lease=lease
+            )
         except Exception:
             pass
+        finally:
+            if lease is not None and not transferredLease:
+                returnLease = getattr(handle, "returnLease", None)
+                if returnLease is not None:
+                    returnLease(lease)
 
         try:
             tracker = self._performanceTrackers.get(cameraIndex)
@@ -778,6 +893,24 @@ class RuntimeManager:
             )
         except Exception:
             pass
+
+        return transferredLease
+
+    def _refreshCameraFpsLimit(
+        self, cameraIndex: CameraID, handle: CameraHandle
+    ) -> Optional[float]:
+        """Return the cached mode bound, refreshing it after a mode change."""
+        generation = _cameraModeGeneration(handle)
+        if self._cameraFpsLimitGenerations.get(cameraIndex) == generation:
+            return self._cameraFpsLimits.get(cameraIndex)
+
+        limit = _cameraFpsLimit(handle)
+        self._cameraFpsLimitGenerations[cameraIndex] = generation
+        if limit is None:
+            self._cameraFpsLimits.pop(cameraIndex, None)
+        else:
+            self._cameraFpsLimits[cameraIndex] = limit
+        return limit
 
     def _getPerformanceTracker(self, cameraIndex: CameraID) -> CameraPerformanceTracker:
         with self._performanceLock:
@@ -813,9 +946,10 @@ class RuntimeManager:
                 stats["free_capture_buffers"] = capture["free"]
                 stats["capture_buffer_pool"] = capture["pool"]
 
-            stats["dropped_stream_frames"] = self.cameraHandler.getPublishStats(index)[
-                "dropped"
-            ]
+            publish = self.cameraHandler.getPublishStats(index)
+            stats["dropped_stream_frames"] = publish["dropped"]
+            stats["queued_stream_frames"] = publish["queued"]
+            stats["failed_stream_frames"] = publish["failed"]
             if cameraIndex is None:
                 results[index] = stats
             else:
@@ -828,10 +962,15 @@ class RuntimeManager:
             if cameraIndex is None:
                 for tracker in self._performanceTrackers.values():
                     tracker.reset()
+                for meter in self._frameRateMeters.values():
+                    meter.reset()
             else:
                 tracker = self._performanceTrackers.get(cameraIndex)
                 if tracker is not None:
                     tracker.reset()
+                meter = self._frameRateMeters.get(cameraIndex)
+                if meter is not None:
+                    meter.reset()
         if cameraIndex is None:
             for handle in self.cameraHandler.cameraHandles.values():
                 if hasattr(handle, "resetCaptureStats"):
@@ -1234,12 +1373,13 @@ class RuntimeManager:
 
     def savePipelines(self) -> None:
         cameraSettingsDict: Dict[CameraID, Dict[PipelineID, Dict]] = {}  # TODO
-        for (
-            cameraid,
-            pipelinesSet,
-        ) in self.pipelineHandler.pipelineInstanceBindings.items():
+        # Snapshot the outer and inner maps: pipeline switching runs on the
+        # command thread while the save worker serializes this configuration.
+        for cameraid, pipelinesSet in list(
+            self.pipelineHandler.pipelineInstanceBindings.items()
+        ):
             cameraSettingsDict[cameraid] = {}
-            for pipelineid, pipeline in pipelinesSet.items():
+            for pipelineid, pipeline in list(pipelinesSet.items()):
                 cameraSettingsDict[cameraid][pipelineid] = pipeline.toDict(
                     (getPipelineTypename(type(pipeline))), cameraid
                 )
@@ -1294,12 +1434,19 @@ class RuntimeManager:
         log.info("Releasing runtime workers and resources...")
         self.requestStop()
 
-        cameraThreadCount = len(self.cameraManagementThreads)
+        # Stop hotplug scanning first: it creates camera workers and handles,
+        # so it must be quiescent before those collections are joined and
+        # cleared below.
+        self.cameraHandler.stopCameraScanning()
+
+        with self._cleanupLock:
+            cameraThreads = list(self.cameraManagementThreads.items())
+            self.cameraManagementThreads.clear()
+        cameraThreadCount = len(cameraThreads)
         if cameraThreadCount:
             log.info(f"Stopping {cameraThreadCount} camera worker thread(s)...")
-        for cameraIndex, thread in self.cameraManagementThreads.items():
+        for cameraIndex, thread in cameraThreads:
             joinThread(thread, f"Camera-{cameraIndex}", timeout=2.0)
-        self.cameraManagementThreads.clear()
         if cameraThreadCount:
             log.info("Camera workers stopped.")
 
@@ -1364,40 +1511,47 @@ class RuntimeManager:
         ``key`` makes registration idempotent, which matters because switching
         pipelines re-runs the settings setup for the same camera and topics.
         """
-        if key is not None and key in self._ntListenerKeys:
-            return
-        listener = NetworkTableInstance.getDefault().addListener(entry, flags, callback)
-        self._ntListeners.append(listener)
-        if key is not None:
-            self._ntListenerKeys[key] = listener
+        with self._ntListenerLock:
+            if key is not None and key in self._ntListenerKeys:
+                return
+            listener = NetworkTableInstance.getDefault().addListener(
+                entry, flags, callback
+            )
+            self._ntListeners.append(listener)
+            if key is not None:
+                self._ntListenerKeys[key] = listener
 
     def _removeNtListeners(self, cameraID: Optional[CameraID] = None) -> None:
         """Remove runtime NetworkTables listeners, optionally for one camera."""
         instance = NetworkTableInstance.getDefault()
+        with self._ntListenerLock:
+            if cameraID is None:
+                for listener in self._ntListeners:
+                    try:
+                        instance.removeListener(listener)
+                    except Exception as error:
+                        log.err(
+                            f"Failed to remove NetworkTables listener {listener}: {error}"
+                        )
+                self._ntListeners.clear()
+                self._ntListenerKeys.clear()
+                return
 
-        if cameraID is None:
-            for listener in self._ntListeners:
+            removed = []
+            for key, listener in list(self._ntListenerKeys.items()):
+                if key[0] != cameraID:
+                    continue
                 try:
                     instance.removeListener(listener)
                 except Exception as error:
                     log.err(
                         f"Failed to remove NetworkTables listener {listener}: {error}"
                     )
-            self._ntListeners.clear()
-            self._ntListenerKeys.clear()
-            return
-
-        removed = []
-        for key, listener in list(self._ntListenerKeys.items()):
-            if key[0] != cameraID:
-                continue
-            try:
-                instance.removeListener(listener)
-            except Exception as error:
-                log.err(f"Failed to remove NetworkTables listener {listener}: {error}")
-            removed.append(listener)
-            del self._ntListenerKeys[key]
-        self._ntListeners = [item for item in self._ntListeners if item not in removed]
+                removed.append(listener)
+                del self._ntListenerKeys[key]
+            self._ntListeners = [
+                item for item in self._ntListeners if item not in removed
+            ]
 
     def _closeCameraPublishers(self, cameraID: CameraID) -> None:
         """Release cached publishers/entries bound to a camera's old NT path."""

@@ -3,13 +3,16 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 from functools import cache
+from pathlib import Path
 from typing import Any, Dict, Final, Iterable, List, Optional, Set, Tuple, cast
 
 import cv2
 import numpy as np
+from synapse.core.config import Config
 from synapse.core.pipeline import (
     FrameResult,
     Pipeline,
@@ -22,19 +25,19 @@ from synapse.core.pipeline import (
 from synapse.core.settings_api import (
     BooleanConstraint,
     EnumeratedConstraint,
+    FileConstraint,
     ListConstraint,
     NumberConstraint,
     RangeConstraint,
     SettingsMap,
     settingField,
 )
-from synapse.hardware.deploy_dir import DeployDirectory
 from synapse.log import warn
 from synapse.pipelines.apriltag.apriltag_detector import (
     AprilTagDetection,
     AprilTagDetector,
     CameraPoseEstimate,
-    drawTagDetectionMarker,
+    drawTagDetectionOverlays,
 )
 from synapse.pipelines.apriltag.apriltag_napa import NapaApriltagDetector
 from synapse.pipelines.apriltag.field_loader import ApriltagFieldJson
@@ -62,6 +65,14 @@ class ApriltagVerbosity(Enum):
             return cls.kAll
         warn(f"Unknown apriltag verbosity: {value}, reverting to default (0)")
         return cls.kPoseOnly
+
+
+class TargetChoosingStrategy(Enum):
+    NoTarget = 0
+    LargestArea = 1
+    ClosestCenter = 2
+    Highest = 3
+    Lowest = 4
 
 
 @cache
@@ -95,8 +106,37 @@ def filterTagsByIds(
     if not tagIds:
         return tags
 
-    allowedIds = set(tagIds)
+    allowedIds = tagIds if isinstance(tagIds, (set, frozenset)) else set(tagIds)
     return [tag for tag in tags if tag.tagID in allowedIds]
+
+
+DEFAULT_FIELD_MAP_FILE: Final[str] = "deploy/fmap.json"
+
+
+def _projectRoot() -> Path:
+    """Resolve file setting values against the Synapse project root."""
+    try:
+        return Config.getInstance().path.parent.parent.resolve()
+    except (AttributeError, TypeError, OSError):
+        return Path.cwd().resolve()
+
+
+def _resolveFieldMapPath(value: SettingsValue) -> Optional[Path]:
+    """Resolve the field-map file setting to a filesystem path."""
+    if isinstance(value, Path):
+        valueStr = value.as_posix()
+    elif isinstance(value, str):
+        valueStr = value.strip()
+    else:
+        return None
+
+    if not valueStr:
+        return None
+
+    path = Path(valueStr).expanduser()
+    if not path.is_absolute():
+        path = _projectRoot() / path
+    return path
 
 
 class ApriltagPipelineSettings(PipelineSettings):
@@ -141,7 +181,6 @@ class ApriltagPipelineSettings(PipelineSettings):
         super().generateSettingsFromMap(migrated)
 
     # ==================== Target ====================
-
     tag_size = settingField(
         NumberConstraint(minValue=0, maxValue=None),
         default=units.meters(0.1651),
@@ -152,6 +191,17 @@ class ApriltagPipelineSettings(PipelineSettings):
         EnumeratedConstraint(["tag36h11", "tag16h5"]),
         default="tag36h11",
         description="AprilTag family to detect.",
+        category="<Toolbox/> Target",
+    )
+    target_strategy = settingField(
+        EnumeratedConstraint.fromEnum(TargetChoosingStrategy),
+        default=TargetChoosingStrategy.LargestArea.value,
+        category="<Toolbox/> Target",
+    )
+    field_map_file = settingField(
+        FileConstraint(path="deploy", fileTypes=["json"]),
+        default=DEFAULT_FIELD_MAP_FILE,
+        description="JSON field map used for tag poses and camera pose estimation.",
         category="<Toolbox/> Target",
     )
 
@@ -268,6 +318,7 @@ class ApriltagDetectionResult:
 class ApriltagResult:
     cameraPoseEstimate: Optional[CameraPoseEstimate]
     tagDetections: List[ApriltagDetectionResult]
+    target: Optional[ApriltagDetectionResult]
 
 
 class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
@@ -295,15 +346,17 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             self.settings.getSetting(self.settings.tag_family)
         )
 
-        ApriltagPipeline.fmap = ApriltagFieldJson.loadFieldCached(
-            DeployDirectory.getDir() / "fmap.json"
-        )
+        self.fmap: ApriltagFieldJson = ApriltagFieldJson.empty()
+        self._loadedFieldMapValue = ""
+        self._loadFieldMap()
 
         self.__hadResults: bool = False
         self.__lastTagID: Optional[int] = None
         self.__cropSignature: Optional[Tuple[int, int, Tuple, Tuple]] = None
         self.__cropBounds: Optional[Tuple[int, int, int, int]] = None
         self.__grayscaleBuffer: Optional[np.ndarray] = None
+        self.__tagFilterValue: Optional[Tuple[int, ...]] = None
+        self.__tagFilterSet: Optional[frozenset[int]] = None
         self.tagEstimates: List[ApriltagDetectionResult] = []
         self.poseEstimator: PnPPoseEstimator = PnPPoseEstimator(
             PnPPoseEstimator.Config(
@@ -314,6 +367,29 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
                 ),
             )
         )
+
+    def _currentFieldMapValue(self) -> str:
+        value = self.getSetting(self.settings.field_map_file)
+        return value.strip() if isinstance(value, str) else ""
+
+    def _loadFieldMap(self) -> None:
+        """Load the field map selected by the file setting."""
+        self._loadedFieldMapValue = self._currentFieldMapValue()
+        path = _resolveFieldMapPath(self._loadedFieldMapValue)
+        if path is None:
+            self.fmap = ApriltagFieldJson.empty()
+            return
+
+        if not path.is_file():
+            warn(f"Field map file not found: {path}")
+            self.fmap = ApriltagFieldJson.empty()
+            return
+
+        try:
+            self.fmap = ApriltagFieldJson.loadField(path)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            warn(f"Failed to load field map from '{path.name}': {error}")
+            self.fmap = ApriltagFieldJson.empty()
 
     def close(self) -> None:
         """Release the native AprilTag detector."""
@@ -344,6 +420,13 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
         self.apriltagDetector.setFamily(self.getSetting(self.settings.tag_family))
 
     def onSettingChanged(self, setting: Setting, value: SettingsValue) -> None:
+        if setting.key == self.settings.field_map_file.key:
+            newValue = value.strip() if isinstance(value, str) else ""
+            if newValue == getattr(self, "_loadedFieldMapValue", None):
+                return
+            self._loadFieldMap()
+            return
+
         if setting.key in [
             self.settings.crop_x,
             self.settings.crop_y,
@@ -451,6 +534,36 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
         return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY, dst=buffer)
 
+    @staticmethod
+    def selectTarget(
+        tags: List[ApriltagDetectionResult],
+        strategy: TargetChoosingStrategy,
+        frame_center: Tuple[float, float],
+    ) -> Optional[ApriltagDetectionResult]:
+        if not tags or strategy == TargetChoosingStrategy.NoTarget:
+            return None
+
+        match strategy:
+            case TargetChoosingStrategy.LargestArea:
+                return max(tags, key=lambda tag: tag.detection.area)
+            case TargetChoosingStrategy.ClosestCenter:
+                return min(
+                    tags,
+                    key=lambda tag: math.dist(tag.detection.center, frame_center),
+                )
+            case TargetChoosingStrategy.Highest:
+                return min(tags, key=lambda tag: tag.detection.center[1])
+            case TargetChoosingStrategy.Lowest:
+                return max(tags, key=lambda tag: tag.detection.center[1])
+
+        return None
+
+    def getTarget(
+        self, tags: List[ApriltagDetectionResult], strategy: TargetChoosingStrategy
+    ) -> Optional[ApriltagDetectionResult]:
+        resolution = self.getResolution()
+        return self.selectTarget(tags, strategy, (resolution[0] / 2, resolution[1] / 2))
+
     def processFrame(self, img, timestamp: float) -> FrameResult:
         # Convert image to grayscale for detection
         #
@@ -458,38 +571,31 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
         cropped_color = self.cropImageToFit(img, img)
         cropped = self.__toGrayscale(cropped_color)
 
-        tags = self.apriltagDetector.detect(cast(Buffer, cropped))
-        tags = filterTagsByIds(
-            tags,
-            self.getSetting(self.settings.tag_filter),
-        )
-
-        if not tags:
-            if self.__hadResults:
-                self.__hadResults = False
-                self.setDataValue("hasResults", False)
-                self.setResults(None)
-            return img
+        detections = self.apriltagDetector.detect(cast(Buffer, cropped))
+        tagFilter = self.getSetting(self.settings.tag_filter) or ()
+        filterValue = tuple(tagFilter)
+        if filterValue != self.__tagFilterValue:
+            self.__tagFilterValue = filterValue
+            self.__tagFilterSet = frozenset(filterValue) if filterValue else None
+        tags = filterTagsByIds(detections, self.__tagFilterSet)
 
         self.tagEstimates.clear()
-
         for tag in tags:
-            self.processTag(
-                tag,
-                timestamp,
-            )
+            self.processTag(tag, timestamp)
 
-            drawTagDetectionMarker(
-                tag=tag,
-                img=img,
-            )
+        # Only tags present in the field map can contribute to a field pose.
+        # Keep that set once so drawing and pose estimation agree on which
+        # detections are usable without repeating field-map lookups per overlay.
+        usableTags = [
+            tag for tag in tags if self.fmap.getTagPose(tag.tagID) is not None
+        ]
 
         fieldposeEnabled = self.getSetting(self.settings.publish_camera_field_pose)
         stickToGround = self.getSetting(self.settings.stick_to_ground)
         # estimateTag3DPose = self.getSetting(self.settings.publish_tag_pose_3d)
 
         cameraPoseEstimate: Optional[CameraPoseEstimate] = (
-            self.poseEstimator.estimate(tags, self.fmap.getTagPose)
+            self.poseEstimator.estimate(usableTags, self.fmap.getTagPose)
             if fieldposeEnabled
             else None
         )
@@ -507,12 +613,34 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
                     ),
                 )
 
+        drawTagDetectionOverlays(
+            img=img,
+            tags=detections,
+            processedTags=usableTags,
+        )
+
+        target = self.selectTarget(
+            self.tagEstimates,
+            TargetChoosingStrategy(self.getSetting(self.settings.target_strategy)),
+            (cropped.shape[1] / 2, cropped.shape[0] / 2),
+        )
+        self.processTarget(target)
+
+        if not self.tagEstimates:
+            if self.__hadResults:
+                self.__hadResults = False
+                self.setDataValue("hasResults", False)
+            self.setResults(None)
+            return img
+
         if not self.__hadResults:
             self.__hadResults = True
             self.setDataValue("hasResults", True)
+
         result = ApriltagResult(
             cameraPoseEstimate,
             self.tagEstimates,
+            target,
         )
         self.setResults(ApriltagsJson.toDict(result))  # TODO: Rate Limit NT
 
@@ -529,30 +657,34 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
         self.tagEstimates.append(ApriltagDetectionResult(tag, timestamp))
 
+    def processTarget(self, target: Optional[ApriltagDetectionResult]) -> None:
+        tagID = target.detection.tagID if target is not None else -1
+
         # Only publish when the value actually changes; this key would otherwise
         # be re-sent (and serialized to NetworkTables + the UI) for every tag on
-        # every frame.
-        if tag.tagID != self.__lastTagID:
-            self.__lastTagID = tag.tagID
-            self.setDataValue(self.kTagIDKey, tag.tagID)
+        # every frame. Publish -1 when no target is selected so stale IDs are cleared.
+        if tagID != self.__lastTagID:
+            self.__lastTagID = tagID
+            self.setDataValue(self.kTagIDKey, tagID)
 
 
 class ApriltagsJson:
     @classmethod
-    def toDict(cls, result: ApriltagResult) -> Dict[str, Any]:
-        tags: List[dict] = []
+    def _tagToDict(cls, tag: ApriltagDetectionResult) -> Dict[str, Any]:
+        return {  # TODO: Expose settings to choose what values to send
+            ApriltagPipeline.kTagIDKey: tag.detection.tagID,
+            ApriltagPipeline.kHammingKey: tag.detection.hamming,
+            ApriltagPipeline.kTagCenterKey: tag.detection.center,
+        }
 
-        for tag in result.tagDetections:
-            tag: ApriltagDetectionResult = tag
-            tags.append(  # TODO: Expose settings to choose what values to send
-                {
-                    ApriltagPipeline.kTagIDKey: tag.detection.tagID,
-                    ApriltagPipeline.kHammingKey: tag.detection.hamming,
-                    ApriltagPipeline.kTagCenterKey: tag.detection.center,
-                }
-            )
+    @classmethod
+    def toDict(cls, result: ApriltagResult) -> Dict[str, Any]:
+        tags: List[dict] = [cls._tagToDict(tag) for tag in result.tagDetections]
 
         return {
+            "target": cls._tagToDict(result.target)
+            if result.target is not None
+            else None,
             ApriltagPipeline.kCameraPoseEstimateKey: result.cameraPoseEstimate.cameraPoseEstimate
             if result.cameraPoseEstimate is not None
             else None,

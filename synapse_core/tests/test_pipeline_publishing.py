@@ -3,10 +3,13 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import threading
 from typing import Callable, cast
 from unittest.mock import MagicMock, patch
 
+import msgpack
 from synapse.core.pipeline import Pipeline, PipelineResult, PipelineSettings
+from synapse.core.settings_api import CameraSettings
 from synapse_net.generated.messages.v1 import MessageProto, MessageTypeProto
 from synapse_net.socketServer import WebSocketServer
 
@@ -36,10 +39,43 @@ def test_results_are_published_immediately() -> None:
         assert serialize.call_count == 5
         assert setDataValue.call_count == 5
 
-        # A "no results" transition clears stale robot-side data too.
+        # A "no results" transition publishes an explicit empty frame envelope
+        # so consumers can distinguish "no detections" from "no new data".
         pipeline.setResults(None)
         assert setDataValue.call_count == 6
-        assert setDataValue.call_args.args == ("results", b"")
+        published = setDataValue.call_args.args[1]
+        assert isinstance(published, (bytes, bytearray))
+        assert len(published) > 0
+
+
+def test_frame_envelope_contains_sequence_and_timestamp() -> None:
+    pipeline = DummyPipeline()
+    pipeline._beginFrame(12.5, 7)
+
+    with patch.object(pipeline, "setDataValue") as setDataValue:
+        pipeline.setResults(None)
+
+    published = setDataValue.call_args.args[1]
+    envelope = msgpack.loads(published, raw=False)
+    assert envelope == {"sequence": 7, "timestamp": 12.5, "data": None}
+
+
+def test_failed_result_publish_is_retried_as_an_empty_frame() -> None:
+    pipeline = DummyPipeline()
+    pipeline._beginFrame(1.0, 3)
+
+    with patch.object(
+        pipeline, "setDataValue", side_effect=[ValueError("publish failed"), None]
+    ) as setDataValue:
+        try:
+            pipeline.setResults(PipelineResult())
+        except ValueError:
+            pass
+        pipeline._finalizeFrameResult()
+
+    assert setDataValue.call_count == 2
+    finalEnvelope = msgpack.loads(setDataValue.call_args.args[1], raw=False)
+    assert finalEnvelope == {"sequence": 3, "timestamp": 1.0, "data": None}
 
 
 def test_result_messages_carry_camera_id_and_coalesce_key() -> None:
@@ -98,3 +134,50 @@ def test_no_websocket_message_is_built_without_clients() -> None:
 
     createMessage.assert_not_called()
     ws.sendToAllSync.assert_not_called()
+
+
+def test_resolution_parsing_is_cached_until_the_setting_changes() -> None:
+    pipeline = DummyPipeline()
+
+    assert pipeline.getResolution() == (1920, 1080)
+    cached = pipeline._resolutionCache
+    assert pipeline.getResolution() == (1920, 1080)
+    assert pipeline._resolutionCache is cached
+
+    pipeline.setCameraSetting(CameraSettings.resolution, "640x480")
+
+    assert pipeline.getResolution() == (640, 480)
+    assert pipeline._resolutionCache is not cached
+
+
+def test_publisher_cache_survives_concurrent_rebinds() -> None:
+    pipeline = DummyPipeline()
+    pipeline.ntTable = MagicMock()
+    errors: list[Exception] = []
+    start = threading.Barrier(2)
+
+    def publish() -> None:
+        try:
+            start.wait()
+            for index in range(200):
+                pipeline.setDataValue(f"key{index % 8}", index)
+        except Exception as e:
+            errors.append(e)
+
+    def rebind() -> None:
+        try:
+            start.wait()
+            for _ in range(200):
+                pipeline.invalidateCachedEntries()
+        except Exception as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=publish), threading.Thread(target=rebind)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+    assert errors == []
+    assert set(pipeline._ntPublishers).issubset({f"key{i}" for i in range(8)})

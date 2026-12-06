@@ -24,7 +24,7 @@
     "results": {
       "key": "results",
       "table": "data",
-      "doc": "The latest pipeline results, serialized with MessagePack."
+      "doc": "Per-frame pipeline results envelope, serialized with MessagePack. Contains sequence, timestamp, and data."
     },
     "captureLatency": {
       "key": "captureLatency",
@@ -148,6 +148,11 @@
           "name": "cameraEstimate_fieldSpace",
           "type": "optional<list<double>>",
           "doc": "The camera pose as [x, y, z, roll, pitch, yaw] in degrees, or null when unavailable."
+        },
+        {
+          "name": "target",
+          "type": "optional<record:ApriltagDetection>",
+          "doc": "The selected target AprilTag, or null when no target is selected."
         },
         {
           "name": "reprojection_error",

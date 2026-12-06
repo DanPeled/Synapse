@@ -11,17 +11,35 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
+import cv2
 import numpy as np
+from synapse.core.settings_api import FileConstraint
 from synapse.pipelines.apriltag.apriltag_detector import (
+    TAG_BORDER_GREEN,
+    TAG_BORDER_RED,
+    TAG_ID_BLUE,
     AprilTagDetection,
     AprilTagDetector,
+    CameraPoseEstimate,
     drawTagDetectionMarker,
+    drawTagDetectionOverlays,
     makeCorners,
 )
 from synapse.pipelines.apriltag.apriltag_napa import NapaApriltagDetector
-from synapse.pipelines.apriltag.apriltag_pipeline import filterTagsByIds
+from synapse.pipelines.apriltag.apriltag_pipeline import (
+    DEFAULT_FIELD_MAP_FILE,
+    ApriltagPipeline,
+    ApriltagPipelineSettings,
+    filterTagsByIds,
+)
 from synapse.pipelines.apriltag.field_loader import ApriltagFieldJson
+from synapse.pipelines.apriltag.pnp_pose_estimator import (
+    PnPPoseEstimator,
+    openCvPoseToWpilib,
+    wpilibTranslationToOpenCv,
+)
 from typing_extensions import Buffer
+from wpimath import Pose3d, Rotation3d, Transform3d, Translation3d
 
 FIELD_JSON = {
     "tags": [
@@ -35,6 +53,89 @@ FIELD_JSON = {
     ],
     "field": {"length": 16.0, "width": 8.0},
 }
+
+
+def _fieldJson(tagId: int, length: float) -> dict:
+    return {
+        "tags": [
+            {
+                "ID": tagId,
+                "pose": {
+                    "translation": {"x": 1.0, "y": 2.0, "z": 3.0},
+                    "rotation": {
+                        "quaternion": {"W": 1.0, "X": 0.0, "Y": 0.0, "Z": 0.0}
+                    },
+                },
+            }
+        ],
+        "field": {"length": length, "width": 8.0},
+    }
+
+
+def _detection(tagId: int, left: int, top: int, size: int = 40) -> AprilTagDetection:
+    return AprilTagDetection(
+        tagID=tagId,
+        homography=(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0),
+        hamming=0,
+        corners=makeCorners(
+            left, top, left + size, top, left + size, top + size, left, top + size
+        ),
+        center=(left + size // 2, top + size // 2),
+    )
+
+
+def _hasColor(img: np.ndarray, color: tuple[int, int, int]) -> bool:
+    return bool(np.any(np.all(img == np.asarray(color, dtype=np.uint8), axis=2)))
+
+
+def _pipelineWithFieldMap(monkeypatch, root: Path, value: str) -> ApriltagPipeline:
+    monkeypatch.setattr("synapse.core.settings_api._getSettingsRoot", lambda: root)
+    monkeypatch.setattr(
+        "synapse.pipelines.apriltag.apriltag_pipeline._projectRoot", lambda: root
+    )
+
+    settings = ApriltagPipelineSettings()
+    result = settings.getAPI().setValue("field_map_file", value)
+    assert result.isValid, result.errorMessage
+
+    with patch("synapse.pipelines.apriltag.apriltag_pipeline.NapaApriltagDetector"):
+        return ApriltagPipeline(settings)
+
+
+def test_apriltag_settings_expose_field_map_file_setting():
+    settings = ApriltagPipelineSettings()
+    setting = settings.getAPI().getSetting("field_map_file")
+
+    assert setting is not None
+    assert isinstance(setting.constraint, FileConstraint)
+    assert setting.defaultValue == DEFAULT_FIELD_MAP_FILE
+    assert setting.constraint.fileTypes == {".json"}
+
+
+def test_pipeline_loads_field_map_from_setting_and_reloads(tmp_path, monkeypatch):
+    (tmp_path / "first.json").write_text(json.dumps(_fieldJson(1, 16.0)))
+    (tmp_path / "second.json").write_text(json.dumps(_fieldJson(2, 17.0)))
+
+    pipeline = _pipelineWithFieldMap(monkeypatch, tmp_path, "first.json")
+
+    assert pipeline.fmap.getTagPose(1) is not None
+    assert pipeline.fmap.getTagPose(2) is None
+
+    pipeline.setSetting(pipeline.settings.field_map_file, "second.json")
+
+    assert pipeline.fmap.getTagPose(2) is not None
+    assert pipeline.fmap.getTagPose(1) is None
+
+
+def test_pipeline_handles_missing_field_map_without_crashing(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "synapse.pipelines.apriltag.apriltag_pipeline._projectRoot", lambda: tmp_path
+    )
+
+    with patch("synapse.pipelines.apriltag.apriltag_pipeline.NapaApriltagDetector"):
+        pipeline = ApriltagPipeline(ApriltagPipelineSettings())
+
+    assert pipeline.fmap.fieldMap == {}
 
 
 class TestApriltagFieldJson(unittest.TestCase):
@@ -77,6 +178,49 @@ class TestDrawTagDetectionMarker(unittest.TestCase):
         self.assertTrue(np.any(img[:, :, 1]))
         self.assertTrue(np.any(img[:, :, 2]))
         self.assertTrue(np.any(img[40, 10:41, 1]))
+
+
+def test_draw_tag_detection_overlays_colors_borders_and_ids():
+    processed = [_detection(1, 200, 100)]
+    rejected = [_detection(2, 400, 100)]
+    img = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    drawTagDetectionOverlays(img, processed + rejected, processed)
+
+    assert tuple(img[100, 200]) == TAG_BORDER_GREEN
+    assert tuple(img[100, 400]) == TAG_BORDER_RED
+    assert _hasColor(img, TAG_ID_BLUE)
+
+
+def test_pipeline_draws_rejected_and_unusable_tags_in_red(tmp_path, monkeypatch):
+    (tmp_path / "field.json").write_text(json.dumps(_fieldJson(1, 16.0)))
+    pipeline = _pipelineWithFieldMap(monkeypatch, tmp_path, "field.json")
+    pipeline.setSetting("tag_filter", [1, 3])
+
+    detections = [
+        _detection(1, 100, 100),
+        _detection(2, 200, 100),
+        _detection(3, 300, 100),
+    ]
+    cameraPose = Pose3d(Translation3d(0.0, 0.0, 0.0), Rotation3d(0.0, 0.0, 0.0))
+    img = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    with (
+        patch.object(pipeline.apriltagDetector, "detect", return_value=detections),
+        patch.object(
+            pipeline.poseEstimator,
+            "estimate",
+            return_value=CameraPoseEstimate(0.0, cameraPose),
+        ),
+        patch.object(pipeline, "setDataValue"),
+        patch.object(pipeline, "setResults"),
+    ):
+        assert pipeline.processFrame(img, 0.0) is img
+
+    assert tuple(img[100, 100]) == TAG_BORDER_GREEN
+    assert tuple(img[100, 200]) == TAG_BORDER_RED
+    assert tuple(img[100, 300]) == TAG_BORDER_RED
+    assert _hasColor(img, TAG_ID_BLUE)
 
 
 class _FakeNapaDetector:
@@ -205,11 +349,212 @@ class TestFilterTagsByIds(unittest.TestCase):
 
         self.assertEqual([tag.tagID for tag in filtered], [2, 3])
 
+    def test_filter_accepts_precomputed_set(self):
+        tags = [
+            self.makeDetection(1),
+            self.makeDetection(2),
+            self.makeDetection(3),
+        ]
+
+        filtered = filterTagsByIds(tags, frozenset({1, 3}))
+
+        self.assertEqual([tag.tagID for tag in filtered], [1, 3])
+
     def test_filter_with_no_matches_returns_empty_list(self):
         tags = [self.makeDetection(1)]
 
         self.assertEqual(filterTagsByIds(tags, [7]), [])
 
 
+def _cameraPoseToOpenCvVectors(
+    cameraPose: Pose3d,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Convert a WPILib field-space camera pose to OpenCV rvec/tvec."""
+    axis = cameraPose.rotation().axis()
+    angle = cameraPose.rotation().angle
+    rvec = np.array(
+        [[-axis[1] * angle], [-axis[2] * angle], [axis[0] * angle]],
+        dtype=np.float64,
+    )
+    translation = cameraPose.translation()
+    cameraInOpenCv = np.array(
+        [[-translation.Y()], [-translation.Z()], [translation.X()]],
+        dtype=np.float64,
+    )
+    cameraFromField, _ = cv2.Rodrigues(rvec)
+    tvec = (-cameraFromField @ cameraInOpenCv).reshape(3, 1)
+    return rvec, tvec
+
+
+def _projectedTagDetection(
+    tagPose: Pose3d,
+    cameraPose: Pose3d,
+    cameraMatrix: np.ndarray,
+    tagSize: float,
+) -> AprilTagDetection:
+    """Build a detection from a known tag and camera pose."""
+    halfSize = tagSize / 2.0
+    detectorOrder = (
+        (0.0, halfSize, -halfSize),
+        (0.0, -halfSize, -halfSize),
+        (0.0, -halfSize, halfSize),
+        (0.0, halfSize, halfSize),
+    )
+    objectPoints = np.array(
+        [
+            wpilibTranslationToOpenCv(
+                (
+                    tagPose + Transform3d(Translation3d(*corner), Rotation3d())
+                ).translation()
+            )
+            for corner in detectorOrder
+        ],
+        dtype=np.float64,
+    )
+    rvec, tvec = _cameraPoseToOpenCvVectors(cameraPose)
+    imagePoints = cv2.projectPoints(
+        objectPoints, rvec, tvec, cameraMatrix, np.zeros(5)
+    )[0].reshape(4, 2)
+    center = imagePoints.mean(axis=0)
+    return AprilTagDetection(
+        tagID=1,
+        homography=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+        hamming=0,
+        corners=makeCorners(*imagePoints.flatten().tolist()),
+        center=(int(center[0]), int(center[1])),
+    )
+
+
+def test_open_cv_pose_to_wpilib_matches_upstream_convention():
+    rvec = np.array([[0.0], [-np.pi], [0.0]])
+    tvec = np.array([[-2.0], [0.5], [5.0]])
+
+    fieldToCamera = openCvPoseToWpilib(tvec, rvec)
+
+    np.testing.assert_allclose(
+        [fieldToCamera.X(), fieldToCamera.Y(), fieldToCamera.Z()],
+        [5.0, 2.0, -0.5],
+    )
+    assert abs(fieldToCamera.rotation().angle - np.pi) < 1e-9
+
+    cameraPose = Transform3d(
+        fieldToCamera.translation(), fieldToCamera.rotation()
+    ).inverse()
+    np.testing.assert_allclose(
+        [
+            cameraPose.translation().X(),
+            cameraPose.translation().Y(),
+            cameraPose.translation().Z(),
+        ],
+        [5.0, 2.0, 0.5],
+    )
+
+
+def test_single_tag_pose_estimate_uses_upstream_detector_corner_order():
+    cameraMatrix = np.array([[500.0, 0.0, 640.0], [0.0, 500.0, 360.0], [0.0, 0.0, 1.0]])
+    tagSize = 0.1651
+    tagPose = Pose3d(Translation3d(3.0, 2.0, 0.5), Rotation3d(0.0, 0.0, np.pi))
+    cameraPose = Pose3d(Translation3d(5.0, 2.0, 0.5), Rotation3d(0.0, 0.0, np.pi))
+    detection = _projectedTagDetection(tagPose, cameraPose, cameraMatrix, tagSize)
+    estimator = PnPPoseEstimator(
+        PnPPoseEstimator.Config(tagSize, cameraMatrix, np.zeros(5))
+    )
+
+    result = estimator.estimate([detection], lambda _: tagPose)
+
+    assert result is not None
+    estimate = result.cameraPoseEstimate
+    np.testing.assert_allclose(
+        [estimate.X(), estimate.Y(), estimate.Z()], [5.0, 2.0, 0.5], atol=1e-6
+    )
+    assert abs(estimate.rotation().angle - np.pi) < 1e-6
+    assert result.reprojectionError < 1e-3
+
+
+
+class TestApriltagTargetSelection(unittest.TestCase):
+    def _det(self, tag_id: int, center, area_corners):
+        # axis-aligned rectangle corners: tl,tr,br,bl
+        x0, y0, x1, y1 = area_corners
+        corners = makeCorners(x0, y0, x1, y0, x1, y1, x0, y1)
+        return AprilTagDetection(
+            tagID=tag_id,
+            homography=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            hamming=0,
+            corners=corners,
+            center=center,
+        )
+
+    def _res(self, tag_id: int, center, area_corners, ts: float = 0.0):
+        from synapse.pipelines.apriltag.apriltag_pipeline import ApriltagDetectionResult
+
+        return ApriltagDetectionResult(self._det(tag_id, center, area_corners), ts)
+
+    def test_select_target_strategies(self):
+        from synapse.pipelines.apriltag.apriltag_pipeline import TargetChoosingStrategy
+
+        tags = [
+            self._res(1, (10, 10), (0, 0, 10, 10)),   # area 100, top-left
+            self._res(2, (50, 40), (40, 30, 60, 50)),  # area 400, near center
+            self._res(3, (90, 70), (80, 60, 100, 80)), # area 400? 20x20=400, bottom-right
+        ]
+        # make tag 2 uniquely largest
+        tags[1] = self._res(2, (50, 40), (35, 25, 65, 55))  # 30x30 = 900
+
+        frame_center = (50.0, 40.0)
+
+        self.assertIsNone(ApriltagPipeline.selectTarget([], TargetChoosingStrategy.LargestArea, frame_center))
+        self.assertIsNone(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.NoTarget, frame_center))
+
+        largest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.LargestArea, frame_center)
+        closest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.ClosestCenter, frame_center)
+        highest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Highest, frame_center)
+        lowest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Lowest, frame_center)
+
+        assert largest is not None
+        assert closest is not None
+        assert highest is not None
+        assert lowest is not None
+        self.assertEqual(largest.detection.tagID, 2)
+        self.assertEqual(closest.detection.tagID, 2)
+        self.assertEqual(highest.detection.tagID, 1)
+        self.assertEqual(lowest.detection.tagID, 3)
+
+    def test_apriltag_result_serializes_target_and_clears_tag_id(self):
+        from synapse.pipelines.apriltag.apriltag_pipeline import (
+            ApriltagResult,
+            ApriltagsJson,
+        )
+
+        target = self._res(7, (50, 40), (35, 25, 65, 55), ts=1.0)
+        other = self._res(3, (10, 10), (0, 0, 10, 10), ts=1.0)
+        result = ApriltagResult(None, [other, target], target)
+
+        payload = ApriltagsJson.toDict(result)
+        self.assertEqual(payload["tags"][1]["tag_id"], 7)
+        target_payload = payload["target"]
+        assert isinstance(target_payload, dict)
+        self.assertEqual(target_payload["tag_id"], 7)
+        self.assertEqual(target_payload["tagPose_screenSpace"], (50, 40))
+        self.assertIn("hamming", target_payload)
+
+        no_target_payload = ApriltagsJson.toDict(ApriltagResult(None, [other], None))
+        self.assertIsNone(no_target_payload["target"])
+
+        # processTarget publishes selected id and clears to -1 when no target.
+        published: list[tuple[str, object]] = []
+        pipeline = ApriltagPipeline.__new__(ApriltagPipeline)
+        setattr(pipeline, "_ApriltagPipeline__lastTagID", None)
+        setattr(
+            pipeline,
+            "setDataValue",
+            lambda key, value, isMsgpack=False: published.append((key, value)),
+        )
+
+        pipeline.processTarget(target)
+        pipeline.processTarget(target)  # no duplicate publish
+        pipeline.processTarget(None)
+
+        self.assertEqual(published, [("tag_id", 7), ("tag_id", -1)])
 if __name__ == "__main__":
     unittest.main()

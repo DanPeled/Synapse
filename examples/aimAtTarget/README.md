@@ -13,7 +13,7 @@ This project is an **FRC example** demonstrating a differential drive robot with
   Drive manually using a joystick connected to the robot.
 
 - **Synapse Vision Integration**
-  Detect AprilTags and automatically adjust turning to aim at a specific tag (configured via `TAG_ID`).
+  Detect AprilTags from every camera frame via `getAllUnreadResults()` and automatically adjust turning to aim at a specific tag (configured via `TAG_ID`).
 
 - **Simulation Support**
   Simulate the drivetrain and encoders using WPILib's `DifferentialDrivetrainSim` and `EncoderSim`.

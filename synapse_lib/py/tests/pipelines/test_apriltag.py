@@ -24,11 +24,13 @@ class TestApriltagClasses(unittest.TestCase):
         r1 = ApriltagResult(
             tags=[detection],
             cameraEstimate_fieldSpace=[0, 0, 0, 0, 0, 0],
+            target=detection,
             reprojection_error=0.0,
         )
         r2 = ApriltagResult(
             tags=[detection],
             cameraEstimate_fieldSpace=[0, 0, 0, 0, 0, 0],
+            target=detection,
             reprojection_error=0.0,
         )
         self.assertEqual(r1, r2)
@@ -36,14 +38,21 @@ class TestApriltagClasses(unittest.TestCase):
 
     def test_result_without_camera_estimate(self):
         result = ApriltagResult(
-            tags=[], cameraEstimate_fieldSpace=None, reprojection_error=0.0
+            tags=[],
+            cameraEstimate_fieldSpace=None,
+            target=None,
+            reprojection_error=0.0,
         )
         self.assertIsNone(result.cameraEstimate_fieldSpace3d)
+        self.assertIsNone(result.target)
         self.assertIsInstance(hash(result), int)
 
     def test_camera_estimate_requires_six_values(self):
         result = ApriltagResult(
-            tags=[], cameraEstimate_fieldSpace=[0, 0, 0], reprojection_error=0.0
+            tags=[],
+            cameraEstimate_fieldSpace=[0, 0, 0],
+            target=None,
+            reprojection_error=0.0,
         )
         with self.assertRaises(ValueError):
             _ = result.cameraEstimate_fieldSpace3d

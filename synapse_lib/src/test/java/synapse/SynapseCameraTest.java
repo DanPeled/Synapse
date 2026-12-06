@@ -2,8 +2,10 @@ package synapse;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -59,6 +61,11 @@ class SynapseCameraTest {
                     "tag_id", 7,
                     "hamming", 1,
                     "tagPose_screenSpace", new int[] {320, 240})),
+            "target",
+            Map.of(
+                "tag_id", 7,
+                "hamming", 1,
+                "tagPose_screenSpace", new int[] {320, 240}),
             "reprojection_error",
             1.25);
 
@@ -76,6 +83,9 @@ class SynapseCameraTest {
     assertEquals(240, result.tags[0].ty());
     assertArrayEquals(
         new double[] {1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, result.cameraEstimate_fieldSpace);
+    assertNotNull(result.target);
+    assertEquals(7, result.target.tagID);
+    assertArrayEquals(new double[] {320, 240}, result.target.tagPose_screenSpace);
     assertEquals(1.25, result.reprojectionError);
     Pose3d pose = result.cameraEstimate_fieldSpace3d();
     assertNotNull(pose);
@@ -91,6 +101,7 @@ class SynapseCameraTest {
   void testApriltagResultWithoutCameraEstimate() throws IOException {
     Map<String, Object> payload = new HashMap<>();
     payload.put("cameraEstimate_fieldSpace", null);
+    payload.put("target", null);
     payload.put("tags", List.of());
     payload.put("reprojection_error", 0.0);
 
@@ -102,7 +113,25 @@ class SynapseCameraTest {
     ApriltagResult result = results.get();
     assertNull(result.cameraEstimate_fieldSpace);
     assertNull(result.cameraEstimate_fieldSpace3d());
+    assertNull(result.target);
     assertEquals(0, result.tags.length);
+  }
+
+  @Test
+  void testIsUsingPipeline() {
+    SynapseCamera camera =
+        new SynapseCamera("PipeTest") {
+          @Override
+          public String getPipelineType() {
+            return SynapsePipelineType.kApriltag.typestring;
+          }
+        };
+
+    assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag));
+    assertTrue(camera.isUsingPipeline(SynapsePipelineType.kApriltag.typestring));
+    assertTrue(camera.isUsingPipeline("ApriltagPipeline"));
+    assertFalse(camera.isUsingPipeline(SynapsePipelineType.kColor));
+    assertFalse(camera.isUsingPipeline("ColorPipeline"));
   }
 
   @Test
@@ -124,6 +153,37 @@ class SynapseCameraTest {
     assertArrayEquals(new double[] {2.5, 4.0}, result.detections[0].center);
     assertEquals(12.0, result.detections[0].area);
     assertNotNull(result.main_detection);
+  }
+
+  @Test
+  void testGetResultsFromFrameEnvelope() throws IOException {
+    Map<String, Object> detection =
+        Map.of("bbox", new int[] {1, 2, 3, 4}, "center", new double[] {2.5, 4.0}, "area", 12.0);
+    Map<String, Object> data =
+        Map.of("timestamp", 1.5, "detections", List.of(detection), "main_detection", detection);
+    Map<String, Object> envelope = Map.of("sequence", 7, "timestamp", 12.5, "data", data);
+
+    Optional<ColorResult> results =
+        camera.deserializeResults(
+            new TypeReference<ColorResult>() {}, mapper.writeValueAsBytes(envelope));
+
+    assertTrue(results.isPresent());
+    assertEquals(1.5, results.get().timestamp);
+    assertEquals(1, results.get().detections.length);
+  }
+
+  @Test
+  void testEmptyFrameEnvelopeDecodesToEmpty() throws IOException {
+    Map<String, Object> envelope = new HashMap<>();
+    envelope.put("sequence", 8);
+    envelope.put("timestamp", 13.0);
+    envelope.put("data", null);
+
+    Optional<ColorResult> results =
+        camera.deserializeResults(
+            new TypeReference<ColorResult>() {}, mapper.writeValueAsBytes(envelope));
+
+    assertTrue(results.isEmpty());
   }
 
   /** Custom result classes can use WPILib geometry directly; Synapse sends plain arrays. */
@@ -156,6 +216,12 @@ class SynapseCameraTest {
     assertEquals(9.0, result.translation.getZ());
     // Rotation2d is sent in degrees and must come back as the same angle.
     assertEquals(90.0, result.rotation.getDegrees(), 1e-9);
+  }
+
+  @Test
+  void invalidResultsQueueCapacityIsRejected() {
+    assertThrows(
+        IllegalArgumentException.class, () -> new SynapseCamera("TestCamera", "Synapse", 0));
   }
 
   @Test

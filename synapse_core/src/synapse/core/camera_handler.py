@@ -11,7 +11,8 @@ import traceback
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain
-from typing import Any, Dict, Final, List, Optional, Tuple, Type, Union
+from typing import Any, Callable, Dict, Final, List, Optional, Tuple, Type, Union
+from urllib.parse import urlsplit, urlunsplit
 
 import cscore as cs
 import cv2
@@ -55,6 +56,7 @@ class FPSView:
 UsbCameraInfos = Dict[CameraUID, cs.UsbCameraInfo]
 UsbDeviceSignature = Tuple[Tuple[str, int, int], ...]
 UsbInfoSignature = Tuple[Tuple[CameraUID, str, str, Tuple[str, ...], int, int], ...]
+PublishItem = Tuple[np.ndarray, bool, int, Optional[int], Optional[Callable[[], None]]]
 
 
 class _PublishLane:
@@ -63,9 +65,13 @@ class _PublishLane:
     def __init__(self, cameraIndex: CameraID, publish) -> None:
         self.cameraIndex = cameraIndex
         self._publish = publish
-        self.frames: "queue.Queue[Tuple[np.ndarray, bool, int, Optional[int]]]" = (
-            queue.Queue(maxsize=1)
-        )
+        # Items are (frame, pooled, generation, fps, releaseLease). A borrowed
+        # frame carries a callback that returns the camera buffer lease once
+        # the sink is done with it, avoiding a full-resolution copy per frame.
+        # A single-slot mailbox keeps the newest frame without constructing and
+        # catching a ``queue.Empty`` exception on every handoff.
+        self._slot: Optional[PublishItem] = None
+        self._slotLock = threading.Lock()
         self.stopEvent = threading.Event()
         self._frameReady = threading.Event()
         self.thread = threading.Thread(
@@ -81,14 +87,42 @@ class _PublishLane:
         self._dtype: Optional[np.dtype] = None
         self._generation = 0
         self.dropped = 0
+        self.failed = 0
+        self._publishErrors = log.ExceptionThrottle()
 
     def start(self) -> None:
         self.thread.start()
 
+    def _takeItem(self) -> Optional[PublishItem]:
+        """Remove and return the pending frame, if any."""
+        with self._slotLock:
+            item = self._slot
+            self._slot = None
+            return item
+
     def stop(self) -> None:
         self.stopEvent.set()
         self._frameReady.set()
-        self.thread.join(timeout=1.0)
+        if self.thread.ident is not None:
+            self.thread.join(timeout=2.0)
+            if self.thread.is_alive():
+                log.warn(
+                    f"Stream publisher for camera #{self.cameraIndex} did not stop "
+                    "within 2s; a sink is still blocking publication."
+                )
+
+        # Stopping can leave one stale frame in the mailbox. Return its camera
+        # lease or pooled buffer so shutdown does not strand a capture buffer
+        # that the producer expects to reuse.
+        while True:
+            item = self._takeItem()
+            if item is None:
+                break
+            buffer, pooled, generation, _, releaseLease = item
+            if releaseLease is not None:
+                releaseLease()
+            else:
+                self._release(buffer, pooled, generation)
 
     def _acquire(self, frame: Frame) -> Tuple[np.ndarray, bool, int]:
         shape = tuple(frame.shape)
@@ -108,9 +142,10 @@ class _PublishLane:
             try:
                 return self._free.get_nowait(), True, generation
             except queue.Empty:
-                # A resize can leave both pooled buffers in flight. A one-off
-                # copy is cheaper than blocking the camera loop.
-                return frame.copy(), False, generation
+                # A resize can leave both pooled buffers in flight. Allocate
+                # uninitialized storage; ``enqueue`` is about to do the single
+                # copy into it. ``frame.copy()`` here would copy twice.
+                return np.empty_like(frame), False, generation
 
     def _release(self, buffer: np.ndarray, pooled: bool, generation: int) -> None:
         if not pooled:
@@ -122,55 +157,148 @@ class _PublishLane:
                 except queue.Full:
                     pass
 
+    def _countDropped(self) -> None:
+        with self._slotLock:
+            self.dropped += 1
+
     def enqueue(self, frame: Frame, fps: Optional[int]) -> None:
-        buffer, pooled, generation = self._acquire(frame)
+        # If a frame is already pending, replace it and reuse its buffer. This
+        # avoids taking a second buffer from the pool when the lane is behind,
+        # which would otherwise force a one-off full-frame allocation.
+        buffer: Optional[np.ndarray] = None
+        pooled = False
+        generation = 0
+        stale = self._takeItem()
+        if stale is not None:
+            self._countDropped()
+            (
+                staleBuffer,
+                stalePooled,
+                staleGeneration,
+                _,
+                staleRelease,
+            ) = stale
+            if staleRelease is not None:
+                staleRelease()
+            if staleRelease is None and (
+                staleBuffer.shape == frame.shape and staleBuffer.dtype == frame.dtype
+            ):
+                buffer = staleBuffer
+                pooled = stalePooled
+                generation = staleGeneration
+            else:
+                self._release(staleBuffer, stalePooled, staleGeneration)
+
+        if buffer is None:
+            buffer, pooled, generation = self._acquire(frame)
+
         np.copyto(buffer, frame)
-        item = (buffer, pooled, generation, fps)
+        self._push(buffer, pooled, generation, fps, None)
 
-        if self.frames.full():
-            try:
-                stale, stalePooled, staleGeneration, _ = self.frames.get_nowait()
-                self._release(stale, stalePooled, staleGeneration)
-                with self._lock:
-                    self.dropped += 1
-            except queue.Empty:
-                pass
+    def enqueueBorrowed(
+        self,
+        frame: Frame,
+        fps: Optional[int],
+        releaseLease: Callable[[], None],
+    ) -> None:
+        """Queue a frame whose buffer belongs to the camera handle.
 
-        try:
-            self.frames.put_nowait(item)
-            self._frameReady.set()
-        except queue.Full:
-            self._release(buffer, pooled, generation)
-            with self._lock:
+        The callback returns the lease after the sink has finished with the
+        frame. This removes a full-resolution copy from the camera worker's
+        critical path at maximum camera resolution.
+        """
+        stale = self._takeItem()
+        if stale is not None:
+            self._countDropped()
+            staleBuffer, stalePooled, staleGeneration, _, staleRelease = stale
+            if staleRelease is not None:
+                staleRelease()
+            else:
+                self._release(staleBuffer, stalePooled, staleGeneration)
+
+        self._push(frame, False, 0, fps, releaseLease)
+
+    def _push(
+        self,
+        buffer: np.ndarray,
+        pooled: bool,
+        generation: int,
+        fps: Optional[int],
+        releaseLease: Optional[Callable[[], None]],
+    ) -> None:
+        item = (buffer, pooled, generation, fps, releaseLease)
+        stale: Optional[PublishItem] = None
+        with self._slotLock:
+            if self._slot is None:
+                self._slot = item
+            else:
+                stale = self._slot
+                self._slot = item
                 self.dropped += 1
+        # A second producer can only win a race here; the newest frame is still
+        # the one in the slot, so wake the lane even after replacing a stale
+        # item in case it was about to sleep.
+        self._frameReady.set()
+        if stale is not None:
+            staleBuffer, stalePooled, staleGeneration, _, staleRelease = stale
+            if staleRelease is not None:
+                staleRelease()
+            else:
+                self._release(staleBuffer, stalePooled, staleGeneration)
 
     def stats(self) -> Dict[str, int]:
-        with self._lock:
+        with self._slotLock:
+            queued = 1 if self._slot is not None else 0
             dropped = self.dropped
-        return {"queued": self.frames.qsize(), "dropped": dropped}
+        with self._lock:
+            failed = self.failed
+        return {"queued": queued, "dropped": dropped, "failed": failed}
 
     def resetStats(self) -> None:
-        with self._lock:
+        with self._slotLock:
             self.dropped = 0
+        with self._lock:
+            self.failed = 0
 
     def _run(self) -> None:
         while not self.stopEvent.is_set():
-            # Event wait avoids the 200 ms idle wakeup while still draining every
-            # frame already queued when the lane was busy.
-            self._frameReady.wait(0.2)
+            # ``enqueue`` and ``stop`` both set the event, so an unbounded wait
+            # removes five idle wakeups per second per camera without adding
+            # latency to the first frame after an idle period.
+            self._frameReady.wait()
             self._frameReady.clear()
 
             while not self.stopEvent.is_set():
-                try:
-                    buffer, pooled, generation, fps = self.frames.get_nowait()
-                except queue.Empty:
+                item = self._takeItem()
+                if item is None:
                     break
+                buffer, pooled, generation, fps, releaseLease = item
 
                 try:
                     self._publish(buffer, fps)
-                except Exception:
-                    pass
+                except Exception as error:
+                    publishError = error
+                    with self._lock:
+                        self.failed += 1
+                    message = self._publishErrors.exceptionDetail(
+                        self.cameraIndex,
+                        publishError,
+                        lambda: "".join(
+                            traceback.format_exception(
+                                type(publishError),
+                                publishError,
+                                publishError.__traceback__,
+                            )
+                        ),
+                    )
+                    if message:
+                        log.warn(
+                            f"Stream publish failed on camera #{self.cameraIndex}: "
+                            f"{message}"
+                        )
                 finally:
+                    if releaseLease is not None:
+                        releaseLease()
                     self._release(buffer, pooled, generation)
 
 
@@ -212,6 +340,12 @@ class CameraHandler:
     DEFAULT_STREAM_SIZE: Final[Tuple[int, int]] = (320, 240)
     """Default resolution (width, height) used when no specific stream size is configured."""
 
+    # INTER_AREA is a good downscaling filter, but it is an order of magnitude
+    # slower than INTER_LINEAR for the large reductions used by live streams
+    # (for example 1920x1080 -> 320x240). The preview is transient, so prefer
+    # the much cheaper filter there and keep INTER_AREA for recorded frames.
+    STREAM_INTERPOLATION: Final[int] = cv2.INTER_LINEAR
+
     DEFAULT_CHANGE_POLL_INTERVAL: Final[float] = 0.25
     """How often platforms with a device-node signal check for hotplug changes."""
 
@@ -220,6 +354,12 @@ class CameraHandler:
 
     DEFAULT_SCAN_MAX_INTERVAL: Final[float] = 30.0
     """Upper bound for the adaptive fallback probe interval while stable."""
+
+    MAX_PUBLISH_FPS: Final[float] = 120.0
+    """Guard against publishing a stream faster than CSCore can consume it."""
+
+    PUBLISH_TIMING_TOLERANCE: Final[float] = 0.002
+    """Accept frames that are up to 2 ms early to avoid cadence beat skips."""
 
     def __init__(self) -> None:
         """
@@ -251,6 +391,7 @@ class CameraHandler:
 
         self.lastPublishTime: Dict[CameraID, float] = {}
         self.publishInterval: float = 1.0 / 30.0
+        self._publishIntervals: Dict[CameraID, float] = {}
 
         # Reusable resize destinations, keyed by camera. Streaming resizes every
         # captured frame, so allocating a new output image per frame shows up in
@@ -267,6 +408,9 @@ class CameraHandler:
 
         self.stopCameraScanEvent = threading.Event()
         self._cameraScanRequested = threading.Event()
+        # Set before the scanner is stopped so an in-flight scan cannot create
+        # new cameras, handles or worker threads after cleanup has begun.
+        self._shuttingDown = False
         self._pendingUsbCameraInfos: Optional[UsbCameraInfos] = None
         self._lastDeviceSignature: Optional[UsbDeviceSignature] = None
         self._lastUsbInfoSignature: UsbInfoSignature = ()
@@ -309,14 +453,31 @@ class CameraHandler:
             return
 
         def cameraScanAction() -> None:
-            while not self.stopCameraScanEvent.is_set():
+            while not self.stopCameraScanEvent.is_set() and not self._shuttingDown:
                 if not self._waitForCameraChange():
                     break
-                if self.stopCameraScanEvent.is_set():
+                if self.stopCameraScanEvent.is_set() or self._shuttingDown:
                     break
                 usbCameraInfos = self._pendingUsbCameraInfos
                 self._pendingUsbCameraInfos = None
-                self.scanCameras(usbCameraInfos=usbCameraInfos)
+
+                try:
+                    self.scanCameras(usbCameraInfos=usbCameraInfos)
+                except Exception as error:
+                    log.warn(
+                        f"Camera scan failed ({type(error).__name__}): {error}. "
+                        "The change will be retried."
+                    )
+                    self._pendingUsbCameraInfos = None
+                    # Signatures are updated when a change is detected, so
+                    # relying on another signature diff would consume the
+                    # failed change and leave hotplug detection dead after one
+                    # native hiccup. Force a fresh rescan after backing off.
+                    self._cameraScanRequested.set()
+                    if self.stopCameraScanEvent.wait(
+                        min(1.0, self.cameraScanMaxInterval)
+                    ):
+                        break
 
         self.cameraScanningThread = threading.Thread(
             target=cameraScanAction, daemon=True, name="Camera scanner"
@@ -331,7 +492,7 @@ class CameraHandler:
 
     def _waitForCameraChange(self) -> bool:
         """Waits for a detected camera change or an explicit scan request."""
-        while not self.stopCameraScanEvent.is_set():
+        while not self.stopCameraScanEvent.is_set() and not self._shuttingDown:
             if self._checkForCameraChanges():
                 return True
             self._cameraScanRequested.wait(self._cameraProbeInterval)
@@ -373,11 +534,57 @@ class CameraHandler:
         return False
 
     @staticmethod
+    def _cameraUID(info: cs.UsbCameraInfo, base: str, sequence: int) -> str:
+        """Return a stable, distinct UID for one USB camera.
+
+        The historical ``name_productId`` UID remains valid for a single
+        camera of a given model. Identical cameras need a device-specific
+        suffix or they collapse into one dictionary entry and the second
+        camera can never be registered.
+        """
+        if sequence == 0:
+            return base
+
+        dev = getattr(info, "dev", None)
+        if dev not in (None, ""):
+            discriminator = f"dev{dev}"
+        else:
+            path = getattr(info, "path", "")
+            discriminator = (
+                str(path).strip("/").replace("/", "_") if path else f"port{sequence}"
+            )
+
+        uid = f"{base}_{discriminator}"
+        return uid if uid not in (base,) else f"{base}_{sequence}"
+
+    @staticmethod
     def _enumerateUsbCameras() -> UsbCameraInfos:
-        return {
-            f"{info.name}_{info.productId}": info
-            for info in cs.UsbCamera.enumerateUsbCameras()
-        }
+        infos = sorted(
+            cs.UsbCamera.enumerateUsbCameras(),
+            key=lambda info: (
+                str(getattr(info, "dev", "")),
+                str(getattr(info, "path", "")),
+                str(getattr(info, "name", "")),
+            ),
+        )
+        bases = [
+            f"{info.name}_{info.productId}" for info in infos
+        ]
+        counts: Dict[str, int] = {}
+        for base in bases:
+            counts[base] = counts.get(base, 0) + 1
+
+        seen: Dict[str, int] = {}
+        result: UsbCameraInfos = {}
+        for info, base in zip(infos, bases):
+            sequence = seen.get(base, 0)
+            seen[base] = sequence + 1
+            uid = CameraHandler._cameraUID(info, base, sequence)
+            while uid in result:
+                uid = f"{base}_port{sequence}"
+                sequence += 1
+            result[uid] = info
+        return result
 
     @staticmethod
     def _usbInfoSignature(infos: UsbCameraInfos) -> UsbInfoSignature:
@@ -417,7 +624,13 @@ class CameraHandler:
                     cameraConfig.id, None
                 )
                 if info is not None:
-                    if not (self.addCamera(cameraIndex, cameraConfig, info.dev)):
+                    if not (
+                        self.addCamera(
+                            cameraIndex,
+                            cameraConfig,
+                            CameraFactory.resolvePath(info),
+                        )
+                    ):
                         continue
                     else:
                         self.cameraUIDs.append(cameraConfig.id)
@@ -428,7 +641,10 @@ class CameraHandler:
                         cameraIndex,
                         cameraConfig,
                         CameraHandle(
-                            NoSignalCamera(),
+                            NoSignalCamera.create(
+                                name=cameraConfig.name,
+                                index=cameraIndex,
+                            ),
                             cameraConfig.name,
                             cameraIndex,
                         ),
@@ -484,6 +700,8 @@ class CameraHandler:
             usbCameraInfos: USB camera map collected by the caller. When None,
                 cameras are enumerated here (e.g. for an explicit rescan).
         """
+        if self._shuttingDown:
+            return
         if usbCameraInfos is None:
             usbCameraInfos = self._enumerateUsbCameras()
 
@@ -493,49 +711,51 @@ class CameraHandler:
         self._cameraProbeInterval = self.cameraScanMinInterval
         self._pendingUsbCameraInfos = None
 
-        found: List[int] = []
+        for uid, info in self.usbCameraInfos.items():
+            if uid in self.cameraUIDs:
+                continue
 
-        for info in self.usbCameraInfos.values():
-            id = f"{info.name}_{info.productId}"
-            if info.productId not in found and id not in self.cameraUIDs:
-                found.append(info.productId)
-                newIndex = 0
-
-                if len(self.requestedCameraUIDs.keys()) > 0:
-                    if id in self.requestedCameraUIDs.keys():
-                        newIndex = self.requestedCameraUIDs.pop(id)
-                    else:
-                        newIndex = (
-                            max(
-                                chain(
-                                    self.requestedCameraUIDs.values(),
-                                    self.cameraHandles.keys(),
-                                )
-                            )
-                            + 1
-                        )
+            newIndex = 0
+            if len(self.requestedCameraUIDs.keys()) > 0:
+                if uid in self.requestedCameraUIDs.keys():
+                    newIndex = self.requestedCameraUIDs.pop(uid)
                 else:
-                    m = max(self.cameraHandles.keys(), default=-1)
-                    newIndex = m + 1
-
-                cameraIndex = newIndex
-                cameraConfig = CameraConfig(
-                    name=info.name,
-                    id=id,
-                    defaultPipeline=0,
-                    calibration={},
-                    streamRes=self.DEFAULT_STREAM_SIZE,
-                )
-
-                if cameraConfig.id not in self.cameraUIDs:
-                    log.info(
-                        f"Found non-registered camera: {info.name} (i={cameraIndex}), adding automatically"
+                    newIndex = (
+                        max(
+                            chain(
+                                self.requestedCameraUIDs.values(),
+                                self.cameraHandles.keys(),
+                            )
+                        )
+                        + 1
                     )
-                    GlobalSettings.setCameraConfig(cameraIndex, cameraConfig)
-                    if not (self.addCamera(cameraIndex, cameraConfig, info.dev)):
-                        continue
-                    else:
-                        self.cameraUIDs.append(cameraConfig.id)
+            else:
+                m = max(self.cameraHandles.keys(), default=-1)
+                newIndex = m + 1
+
+            cameraIndex = newIndex
+            cameraConfig = CameraConfig(
+                name=info.name,
+                id=uid,
+                defaultPipeline=0,
+                calibration={},
+                streamRes=self.DEFAULT_STREAM_SIZE,
+            )
+
+            log.info(
+                f"Found non-registered camera: {info.name} (i={cameraIndex}), adding automatically"
+            )
+            GlobalSettings.setCameraConfig(cameraIndex, cameraConfig)
+            self.cameraConfigBindings = GlobalSettings.getCameraConfigMap()
+            if not (
+                self.addCamera(
+                    cameraIndex,
+                    cameraConfig,
+                    CameraFactory.resolvePath(info),
+                )
+            ):
+                continue
+            self.cameraUIDs.append(cameraConfig.id)
 
     def getCameraHandle(self, cameraIndex: CameraID) -> Optional[CameraHandle]:
         """
@@ -604,6 +824,32 @@ class CameraHandler:
         )
 
     @staticmethod
+    def _normalizeStreamUrl(url: str) -> str:
+        """Remove a duplicated mDNS suffix added by some camera backends.
+
+        CSCore builds stream URLs from the OS hostname. On macOS the hostname
+        already ends in ``.local``, so the generated URL ends in ``.local.local``
+        and does not resolve.
+        """
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if not host.endswith(".local.local"):
+            return url
+
+        while host.endswith(".local.local"):
+            host = host[: -len(".local")]
+
+        try:
+            port = parts.port
+        except ValueError:
+            return url
+
+        netloc = f"{host}:{port}" if port is not None else host
+        return urlunsplit(
+            (parts.scheme, netloc, parts.path, parts.query, parts.fragment)
+        )
+
+    @staticmethod
     def _parseStreamUrl(streams: Any) -> str:
         """Extract a usable stream URL from a NetworkTables value.
 
@@ -624,7 +870,7 @@ class CameraHandler:
                 continue
             url = candidate.replace("mjpg:", "", 1)
             if url.startswith(("http://", "https://")):
-                return url
+                return CameraHandler._normalizeStreamUrl(url)
         return ""
 
     def _getStreamsEntry(self, cameraIndex: CameraID) -> NetworkTableEntry:
@@ -752,6 +998,7 @@ class CameraHandler:
         size: Resolution,
         buffers: Dict[CameraID, np.ndarray],
         cameraIndex: CameraID,
+        interpolation: int = cv2.INTER_AREA,
     ) -> Frame:
         """
         Resizes `frame` to `size`, reusing a per-camera destination buffer.
@@ -765,6 +1012,7 @@ class CameraHandler:
             size (Resolution): Target (width, height).
             buffers (Dict[CameraID, np.ndarray]): Destination cache to use.
             cameraIndex (CameraID): Camera the frame belongs to.
+            interpolation (int): OpenCV interpolation flag for the resize.
 
         Returns:
             Frame: The resized frame (or `frame` itself if no resize is needed).
@@ -788,16 +1036,25 @@ class CameraHandler:
             frame,
             (width, height),
             dst=destination,
-            interpolation=cv2.INTER_AREA,
+            interpolation=interpolation,
         )
 
     def _startPublishLane(self, cameraIndex: CameraID) -> _PublishLane:
-        lane = _PublishLane(
-            cameraIndex,
-            lambda frame, fps, index=cameraIndex: self._publishFrameSync(
-                frame, self.cameraHandles[index], fps
-            ),
-        )
+        # Bind the handle now instead of looking it up on every frame. Cleanup
+        # clears ``cameraHandles`` while a slow lane may still be publishing;
+        # a captured reference keeps that lane from raising KeyError on a
+        # shutdown race.
+        handle = self.cameraHandles.get(cameraIndex)
+
+        def publish(frame: Frame, fps: Optional[int]) -> None:
+            activeHandle = handle
+            if activeHandle is None:
+                activeHandle = self.cameraHandles.get(cameraIndex)
+            if activeHandle is None:
+                return
+            self._publishFrameSync(frame, activeHandle, fps)
+
+        lane = _PublishLane(cameraIndex, publish)
         self._publishLanes[cameraIndex] = lane
         lane.start()
         return lane
@@ -806,33 +1063,103 @@ class CameraHandler:
         """Enable or disable stream/record publication without stopping cameras."""
         self._publishingEnabled = bool(enabled)
 
+    def _getPublishInterval(self, handle: CameraHandle) -> float:
+        """Return the per-camera publication interval.
+
+        A 30 FPS global cap threw away two thirds of a 100 FPS camera's frames
+        even though the zero-copy publish lane can keep up. Cameras within the
+        CSCore-safe cap are not throttled at all; faster cameras are capped once
+        their maximum is queried and cached per camera index.
+        """
+        cameraIndex = handle.cameraIndex
+        interval = self._publishIntervals.get(cameraIndex)
+        if interval is None:
+            try:
+                reportedFps = handle.camera.getMaxFPS()
+                if not isinstance(reportedFps, (int, float)) or isinstance(
+                    reportedFps, bool
+                ):
+                    raise ValueError("camera did not report a numeric max FPS")
+                maxFps = float(reportedFps)
+            except Exception:
+                # Headless callers and tests can set an explicit interval.
+                interval = self.publishInterval
+            else:
+                if maxFps <= 0.0 or maxFps <= self.MAX_PUBLISH_FPS:
+                    # The bounded lane already drops stale frames when a sink
+                    # cannot keep up. Throttling below the camera's own rate
+                    # would only discard deliverable frames.
+                    interval = 0.0
+                else:
+                    interval = 1.0 / self.MAX_PUBLISH_FPS
+            self._publishIntervals[cameraIndex] = interval
+        return interval
+
     def publishFrame(
-        self, frame: Frame, handle: CameraHandle, fps: Optional[int] = None
-    ) -> None:
+        self,
+        frame: Frame,
+        handle: CameraHandle,
+        fps: Optional[int] = None,
+        lease: Optional[Tuple[int, int]] = None,
+    ) -> bool:
         """Hand a throttled frame to the camera's stream/record lane.
 
-        The camera processing thread only copies into a pooled buffer and never
-        waits on ``CvSource.putFrame`` or ``VideoWriter.write``. When the lane
-        is behind, the stale queued frame is replaced so latency stays bounded.
+        Returns True when the camera buffer lease was transferred to the lane.
+        The camera worker must not release the frame in that case. At maximum
+        resolution this also avoids copying the full frame on the worker.
         """
         assert frame is not None
         if not self._publishingEnabled:
-            return
+            return False
 
         now = time.perf_counter()
         cameraIndex = handle.cameraIndex
 
         lastTime = self.lastPublishTime.get(cameraIndex, 0.0)
-        if now - lastTime < self.publishInterval:
-            return
+        interval = self._getPublishInterval(handle)
+        if interval > 0.0 and now + self.PUBLISH_TIMING_TOLERANCE < lastTime + interval:
+            return False
         self.lastPublishTime[cameraIndex] = now
 
         lane = self._publishLanes.get(cameraIndex)
         if lane is None:
             # Tests and headless callers can publish without a managed camera.
             self._publishFrameSync(frame, handle, fps)
+            return False
+
+        if lease is None:
+            lane.enqueue(frame, fps)
+            return False
+
+        lane.enqueueBorrowed(frame, fps, lambda lease=lease: handle.returnLease(lease))
+        return True
+
+    @staticmethod
+    def _drawFps(frame: Frame, fps: Optional[int]) -> None:
+        """Draw the FPS overlay on an already-resized stream frame."""
+        if fps is None:
             return
-        lane.enqueue(frame, fps)
+
+        # Scaling the text with the output height keeps the overlay readable on
+        # a small preview without paying for a full-resolution text draw first.
+        scale = min(
+            FPSView.fontScale, max(0.5, frame.shape[0] / 720.0 * FPSView.fontScale)
+        )
+        thickness = 2 if scale >= 2.0 else 1
+        position = (10, max(12, int(30 * scale / FPSView.fontScale)))
+        try:
+            cv2.putText(
+                frame,
+                f"FPS: {int(fps)}",
+                position,
+                FPSView.font,
+                scale,
+                FPSView.color,
+                thickness,
+                lineType=cv2.LINE_8,
+            )
+        except Exception:
+            pass
 
     def _publishFrameSync(
         self, frame: Frame, handle: CameraHandle, fps: Optional[int] = None
@@ -840,31 +1167,18 @@ class CameraHandler:
         """Resize and write a frame; called on the per-camera publication lane."""
         cameraIndex = handle.cameraIndex
 
-        # Draw only on frames that survive the stream throttle. At higher camera
-        # FPS this avoids full-frame text draws on frames nobody will see.
-        if fps is not None:
-            try:
-                cv2.putText(
-                    frame,
-                    f"FPS: {int(fps)}",
-                    FPSView.position,
-                    FPSView.font,
-                    FPSView.fontScale,
-                    FPSView.color,
-                    FPSView.thickness,
-                    lineType=cv2.LINE_8,
-                )
-            except Exception:
-                pass
-
         streamSize = self.streamSizes.get(cameraIndex)
         if streamSize is None:
             streamSize = self.getStreamRes(cameraIndex)
-        resized_frame = self._resizeFrame(
-            frame, streamSize, self._streamFrameBuffers, cameraIndex
+        streamFrame = self._resizeFrame(
+            frame,
+            streamSize,
+            self._streamFrameBuffers,
+            cameraIndex,
+            interpolation=self.STREAM_INTERPOLATION,
         )
-
-        self.getOutput(cameraIndex).putFrame(resized_frame)
+        self._drawFps(streamFrame, fps)
+        self.getOutput(cameraIndex).putFrame(streamFrame)
 
         if self.recordingStatus.get(cameraIndex, False):
             videoWriter = self.getRecordOutput(cameraIndex)
@@ -872,11 +1186,14 @@ class CameraHandler:
             if recordRes is None:
                 recordRes = self.cameraHandles[cameraIndex].camera.getResolution()
                 self.recordingResolutions[cameraIndex] = recordRes
-            videoWriter.write(
-                self._resizeFrame(
-                    frame, recordRes, self._recordFrameBuffers, cameraIndex
-                )
+            recordFrame = self._resizeFrame(
+                frame, recordRes, self._recordFrameBuffers, cameraIndex
             )
+            # When the stream frame was the source frame, a resized recording
+            # already contains the overlay; drawing again would double it.
+            if recordFrame is not streamFrame and streamFrame is not frame:
+                self._drawFps(recordFrame, fps)
+            videoWriter.write(recordFrame)
 
         elif cameraIndex in self.recordingOutputs:
             log.info(
@@ -891,13 +1208,16 @@ class CameraHandler:
         """Return bounded-lane queue depth and dropped-frame counters."""
         if cameraIndex is not None:
             lane = self._publishLanes.get(cameraIndex)
-            return {"queued": 0, "dropped": 0} if lane is None else lane.stats()
+            if lane is None:
+                return {"queued": 0, "dropped": 0, "failed": 0}
+            return lane.stats()
 
-        totals = {"queued": 0, "dropped": 0}
+        totals = {"queued": 0, "dropped": 0, "failed": 0}
         for lane in self._publishLanes.values():
             stats = lane.stats()
             totals["queued"] += stats["queued"]
             totals["dropped"] += stats["dropped"]
+            totals["failed"] += stats["failed"]
         return totals
 
     def resetPublishStats(self, cameraIndex: Optional[CameraID] = None) -> None:
@@ -952,6 +1272,16 @@ class CameraHandler:
         cameraConfig: CameraConfig,
         handle: CameraHandle,
     ):
+        if self._shuttingDown:
+            # A scan that was in flight when cleanup started must not leave a
+            # new grabber thread or native camera behind.
+            try:
+                handle.close()
+                handle.camera.close()
+            except Exception:
+                pass
+            return
+
         self.cameraHandles[cameraIndex] = handle
 
         handle.setIndex(cameraIndex)
@@ -1004,8 +1334,15 @@ class CameraHandler:
 
         return updated_settings
 
-    def cleanup(self) -> None:
-        """Stop the camera scanner and release cameras, streams, and recordings."""
+    def stopCameraScanning(self) -> None:
+        """Stop the hotplug scanner before anything tears down its output.
+
+        Idempotent so runtime cleanup can call it early and camera-handler
+        cleanup can call it again without a duplicate join or duplicate log.
+        """
+        if self._shuttingDown and self.stopCameraScanEvent.is_set():
+            return
+        self._shuttingDown = True
         log.info("Stopping camera scanner...")
         self.stopCameraScanEvent.set()
         # Wake the scanner immediately so cleanup does not wait for a probe interval.
@@ -1018,6 +1355,10 @@ class CameraHandler:
             timeout=2.0,
         ):
             log.info("Camera scanner stopped.")
+
+    def cleanup(self) -> None:
+        """Stop the camera scanner and release cameras, streams, and recordings."""
+        self.stopCameraScanning()
 
         for cameraIndex, lane in list(self._publishLanes.items()):
             lane.stop()

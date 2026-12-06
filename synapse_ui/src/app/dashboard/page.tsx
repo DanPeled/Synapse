@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { background, teamColor, baseCardColor } from "@/services/style";
 import { CameraStream } from "@/widgets/cameraStream";
@@ -13,7 +13,7 @@ import {
 import { ResultsView } from "./results_view";
 import { CameraAndPipelineControls } from "./camera_and_pipeline_control";
 import { PipelineConfigControl } from "./pipeline_config_control";
-import { Activity, Camera } from "lucide-react";
+import { Activity } from "lucide-react";
 import {
   CameraPerformanceProto,
   CameraProto,
@@ -42,7 +42,7 @@ function CameraView({ selectedCamera, cameraPerformance }: CameraViewProps) {
   return (
     <Card
       style={{ backgroundColor: baseCardColor }}
-      className="flex flex-col h-[440px] border-gray-700 p-2"
+      className="flex flex-col h-[380px] border-gray-700 p-2 w-full"
     >
       <Badge
         variant="secondary"
@@ -78,32 +78,48 @@ export default function Dashboard() {
   } = useBackendContext();
 
   // ===== State: only indexes / minimal info =====
-  const [selectedCameraIndex, setSelectedCameraIndex] = useState(0);
+  const [selectedCameraIndex, setSelectedCameraIndex] = useState<number | null>(
+    null,
+  );
   const [selectedPipelineIndex, setSelectedPipelineIndex] = useState(0);
-  const [locked, setLocked] = useState(false);
   const [selectedCameraRecordingStatus, setSelectedCameraRecordingStatus] =
     useState(false);
 
   // ===== Derived objects =====
+  useEffect(() => {
+    if (!cameras || cameras.size === 0) return;
+    const keys = Array.from(cameras.keys());
+    if (selectedCameraIndex !== null && cameras.has(selectedCameraIndex)) {
+      return;
+    }
+    // Prefer the most recently added camera; placeholders/missing configured
+    // cameras are inserted first and can otherwise hide the real stream.
+    setSelectedCameraIndex(keys[keys.length - 1]);
+  }, [cameras, selectedCameraIndex]);
+
   const selectedCamera = useMemo(() => {
-    if (!cameras) return undefined;
+    if (!cameras || selectedCameraIndex === null) return undefined;
     const camData = cameras.get(selectedCameraIndex);
     return camData ? CameraProto.create(camData) : undefined;
   }, [cameras, selectedCameraIndex]);
 
-  const selectedPipeline = pipelines
-    ?.get(selectedCameraIndex)
-    ?.get(selectedPipelineIndex);
+  const selectedPipeline =
+    selectedCameraIndex === null
+      ? undefined
+      : pipelines?.get(selectedCameraIndex)?.get(selectedPipelineIndex);
 
   const selectedPipelineType = selectedPipeline
     ? pipelinetypes.get(selectedPipeline.type)
     : undefined;
 
-  const selectedCameraPerformance = cameraperformance?.get(selectedCameraIndex);
+  const selectedCameraPerformance =
+    selectedCameraIndex === null
+      ? undefined
+      : cameraperformance?.get(selectedCameraIndex);
 
   const selectedPipelineResults =
-    selectedPipeline && pipelineresults?.get(selectedCameraIndex)
-      ? pipelineresults.get(selectedCameraIndex)?.get(selectedPipeline.index)
+    selectedPipeline && selectedCameraIndex !== null
+      ? pipelineresults?.get(selectedCameraIndex)?.get(selectedPipeline.index)
       : undefined;
 
   useEffect(() => {
@@ -131,6 +147,7 @@ export default function Dashboard() {
       | CameraPipelinesMap
       | ((prev: CameraPipelinesMap) => CameraPipelinesMap),
   ) {
+    if (selectedCameraIndex === null) return;
     setPipelines((prev) => {
       const current = prev.get(selectedCameraIndex) ?? new Map();
       const next = typeof update === "function" ? update(current) : update;
@@ -143,6 +160,7 @@ export default function Dashboard() {
   }
 
   function setPipelineIndexForSelectedCamera(newIndex: number) {
+    if (selectedCameraIndex === null) return;
     const cameraPipelines = pipelines.get(selectedCameraIndex);
     if (!cameraPipelines || !cameraPipelines.has(newIndex)) return;
 
@@ -162,6 +180,7 @@ export default function Dashboard() {
   function setPipelineTypeForSelectedCamera(newType?: PipelineTypeProto) {
     if (newType === undefined) return;
     if (selectedPipelineIndex === undefined) return;
+    if (selectedCameraIndex === null) return;
 
     const cameraPipelines = pipelines.get(selectedCameraIndex) ?? new Map();
     const pipeline = cameraPipelines.get(selectedPipelineIndex);
@@ -210,9 +229,44 @@ export default function Dashboard() {
           <Column className="flex-[2] space-y-2 h-full">
             {" "}
             <Row className="w-full">
+              <CameraView
+                selectedCamera={selectedCamera}
+                cameraPerformance={selectedCameraPerformance}
+              />
+            </Row>
+            <PipelineConfigControl
+              pipelines={
+                selectedCameraIndex === null
+                  ? new Map()
+                  : (pipelines.get(selectedCameraIndex) ?? new Map())
+              }
+              cameraInfo={selectedCamera}
+              setPipelines={setPipelinesOfSelectedCamera}
+              selectedPipeline={selectedPipeline}
+              selectedPipelineType={selectedPipelineType}
+              backendConnected={connection.backend}
+              setSetting={(val, setting, pipeline) => {
+                if (hasSettingValue(val) && selectedCameraIndex !== null) {
+                  const payload = MessageProto.create({
+                    type: MessageTypeProto.MESSAGE_TYPE_PROTO_SET_SETTING,
+                    setPipelineSetting: SetPipleineSettingMessageProto.create({
+                      pipelineIndex: pipeline.index,
+                      cameraid: selectedCameraIndex,
+                      value: val,
+                      setting: setting,
+                    }),
+                  });
+
+                  socket?.sendBinary(MessageProto.encode(payload).finish());
+                }
+              }}
+              locked={false}
+            />
+          </Column>
+          {/* Controls + Results */}
+          <Column className="flex-[1.5] space-y-2 h-full">
+            <Row className="items-stretch">
               <SaveActionsDialog
-                locked={locked}
-                setLocked={setLocked}
                 save={() => {
                   socket?.sendBinary(
                     MessageProto.encode(
@@ -237,12 +291,17 @@ export default function Dashboard() {
                   }
                 }}
               />
+
               <CameraAndPipelineControls
                 cameras={cameras}
-                pipelines={pipelines.get(selectedCameraIndex) ?? new Map()}
+                pipelines={
+                  selectedCameraIndex === null
+                    ? new Map()
+                    : (pipelines.get(selectedCameraIndex) ?? new Map())
+                }
                 pipelinetypes={pipelinetypes}
                 socket={socket}
-                selectedCameraIndex={selectedCameraIndex}
+                selectedCameraIndex={selectedCameraIndex ?? 0}
                 setSelectedCameraIndexAction={setSelectedCameraIndex}
                 selectedPipelineIndex={selectedPipelineIndex}
                 setSelectedPipelineIndexAction={
@@ -253,38 +312,6 @@ export default function Dashboard() {
                 setpipelinesAction={setPipelinesOfSelectedCamera}
               />
             </Row>
-            <PipelineConfigControl
-              pipelines={pipelines.get(selectedCameraIndex) ?? new Map()}
-              cameraInfo={selectedCamera}
-              setPipelines={setPipelinesOfSelectedCamera}
-              selectedPipeline={selectedPipeline}
-              selectedPipelineType={selectedPipelineType}
-              backendConnected={connection.backend}
-              setSetting={(val, setting, pipeline) => {
-                if (hasSettingValue(val)) {
-                  const payload = MessageProto.create({
-                    type: MessageTypeProto.MESSAGE_TYPE_PROTO_SET_SETTING,
-                    setPipelineSetting: SetPipleineSettingMessageProto.create({
-                      pipelineIndex: pipeline.index,
-                      cameraid: selectedCameraIndex,
-                      value: val,
-                      setting: setting,
-                    }),
-                  });
-
-                  socket?.sendBinary(MessageProto.encode(payload).finish());
-                }
-              }}
-              locked={locked}
-            />
-          </Column>
-          {/* Controls + Results */}
-          <Column className="flex-[1.5] space-y-2 h-full">
-            <CameraView
-              selectedCamera={selectedCamera}
-              cameraPerformance={selectedCameraPerformance}
-            />
-
             <ResultsView results={selectedPipelineResults} />
           </Column>
         </Row>
