@@ -61,6 +61,11 @@ class SynapseCameraTest {
                     "tag_id", 7,
                     "hamming", 1,
                     "tagPose_screenSpace", new int[] {320, 240})),
+            "target",
+            Map.of(
+                "tag_id", 7,
+                "hamming", 1,
+                "tagPose_screenSpace", new int[] {320, 240}),
             "reprojection_error",
             1.25);
 
@@ -78,6 +83,9 @@ class SynapseCameraTest {
     assertEquals(240, result.tags[0].ty());
     assertArrayEquals(
         new double[] {1.0, 2.0, 3.0, 4.0, 5.0, 6.0}, result.cameraEstimate_fieldSpace);
+    assertNotNull(result.target);
+    assertEquals(7, result.target.tagID);
+    assertArrayEquals(new double[] {320, 240}, result.target.tagPose_screenSpace);
     assertEquals(1.25, result.reprojectionError);
     Pose3d pose = result.cameraEstimate_fieldSpace3d();
     assertNotNull(pose);
@@ -93,6 +101,7 @@ class SynapseCameraTest {
   void testApriltagResultWithoutCameraEstimate() throws IOException {
     Map<String, Object> payload = new HashMap<>();
     payload.put("cameraEstimate_fieldSpace", null);
+    payload.put("target", null);
     payload.put("tags", List.of());
     payload.put("reprojection_error", 0.0);
 
@@ -104,6 +113,7 @@ class SynapseCameraTest {
     ApriltagResult result = results.get();
     assertNull(result.cameraEstimate_fieldSpace);
     assertNull(result.cameraEstimate_fieldSpace3d());
+    assertNull(result.target);
     assertEquals(0, result.tags.length);
   }
 

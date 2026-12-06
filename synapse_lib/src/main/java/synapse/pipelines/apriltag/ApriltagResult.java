@@ -10,6 +10,7 @@ package synapse.pipelines.apriltag;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Arrays;
+import java.util.Objects;
 import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation3d;
@@ -22,6 +23,9 @@ public class ApriltagResult {
 
   /** The camera pose as [x, y, z, roll, pitch, yaw] in degrees, or null when unavailable. */
   public double[] cameraEstimate_fieldSpace;
+
+  /** The selected target AprilTag, or null when no target is selected. */
+  public ApriltagDetection target;
 
   /** The reprojection error of the camera pose estimate. 0.0 when unavailable. */
   @JsonProperty("reprojection_error")
@@ -57,6 +61,7 @@ public class ApriltagResult {
     ApriltagResult that = (ApriltagResult) o;
     return Arrays.equals(tags, that.tags)
         && Arrays.equals(cameraEstimate_fieldSpace, that.cameraEstimate_fieldSpace)
+        && Objects.equals(target, that.target)
         && Double.compare(reprojectionError, that.reprojectionError) == 0;
   }
 
@@ -64,6 +69,7 @@ public class ApriltagResult {
   public int hashCode() {
     int result = Arrays.hashCode(tags);
     result = 31 * result + Arrays.hashCode(cameraEstimate_fieldSpace);
+    result = 31 * result + Objects.hashCode(target);
     result = 31 * result + Double.hashCode(reprojectionError);
     return result;
   }

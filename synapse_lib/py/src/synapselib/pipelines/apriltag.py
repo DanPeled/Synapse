@@ -60,6 +60,9 @@ class ApriltagResult:
     cameraEstimate_fieldSpace: Optional[List[float]]
     """The camera pose as [x, y, z, roll, pitch, yaw] in degrees, or null when unavailable."""
 
+    target: Optional[ApriltagDetection]
+    """The selected target AprilTag, or null when no target is selected."""
+
     reprojection_error: float
     """The reprojection error of the camera pose estimate. 0.0 when unavailable."""
 
@@ -68,6 +71,7 @@ class ApriltagResult:
             (
                 _hashable(self.tags),
                 _hashable(self.cameraEstimate_fieldSpace),
+                self.target,
                 self.reprojection_error,
             )
         )

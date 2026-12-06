@@ -150,6 +150,11 @@
           "doc": "The camera pose as [x, y, z, roll, pitch, yaw] in degrees, or null when unavailable."
         },
         {
+          "name": "target",
+          "type": "optional<record:ApriltagDetection>",
+          "doc": "The selected target AprilTag, or null when no target is selected."
+        },
+        {
           "name": "reprojection_error",
           "javaName": "reprojectionError",
           "type": "double",
