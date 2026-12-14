@@ -71,7 +71,7 @@ Do not run this modifier inside an unprivileged container. Native x86 and macOS
 image modification are not supported. The platform-independent wheel can be
 built on x86 Linux.
 
-Host tools: Python 3.12 with `build`, Bun 1.4.4, `git`,
+Host tools: Python 3.12 with `build`, Bun 1.4.5, `git`,
 `sudo`, `parted`, `gdisk`, `fdisk`, `e2fsprogs`, `dosfstools`, `util-linux`, `udev`, `xz-utils`, `gnupg`.
 The host's `python3` must support `hashlib.file_digest` (Python 3.11 or later).
 The modifier detects the ext4 root filesystem instead of assuming a partition

@@ -58,7 +58,7 @@ board and attaches the images to the GitHub release on `v*` tags.
 
 ## JavaScript development
 
-Use Bun 1.4.4, pinned in `.bun-version` and each frontend's `packageManager`.
+Use Bun 1.4.5, pinned in `.bun-version` and each frontend's `packageManager`.
 In `synapse_ui`, `synapse_sim`, or `synapse_manager`, run
 `bun install --frozen-lockfile` followed by `bun run build` or `bun run dev`.
 The frontend scripts explicitly use Bun's runtime; a separate Node.js or npm

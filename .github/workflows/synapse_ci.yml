@@ -69,7 +69,7 @@ jobs:
         env:
           NODE_OPTIONS: --use-openssl-ca
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       - name: Verify Bun certificate distrust
         working-directory: ${{ github.workspace }}
@@ -85,9 +85,9 @@ jobs:
             synapse_ui/node_modules
             synapse_ui/.next/cache
             synapse_sim/node_modules
-          key: ${{ runner.os }}-bun-1.4.4-${{ hashFiles('synapse_ui/bun.lock', 'synapse_sim/bun.lock') }}
+          key: ${{ runner.os }}-bun-1.4.5-${{ hashFiles('synapse_ui/bun.lock', 'synapse_sim/bun.lock') }}
           restore-keys: |
-            ${{ runner.os }}-bun-1.4.4-
+            ${{ runner.os }}-bun-1.4.5-
 
       - name: Install Bun dependencies
         working-directory: synapse_ui
@@ -183,7 +183,7 @@ jobs:
         env:
           NODE_OPTIONS: --use-openssl-ca
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       - name: Verify Bun certificate distrust
         working-directory: ${{ github.workspace }}
@@ -199,9 +199,9 @@ jobs:
             synapse_ui/node_modules
             synapse_ui/.next/cache
             synapse_sim/node_modules
-          key: ubuntu-bun-1.4.4-${{ hashFiles('synapse_ui/bun.lock', 'synapse_sim/bun.lock') }}
+          key: ubuntu-bun-1.4.5-${{ hashFiles('synapse_ui/bun.lock', 'synapse_sim/bun.lock') }}
           restore-keys: |
-            ubuntu-bun-1.4.4-
+            ubuntu-bun-1.4.5-
 
       - run: bun install --frozen-lockfile
         working-directory: synapse_ui

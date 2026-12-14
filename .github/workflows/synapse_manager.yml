@@ -50,7 +50,7 @@ jobs:
         env:
           NODE_OPTIONS: --use-openssl-ca
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       - name: Verify Bun certificate distrust
         working-directory: ${{ github.workspace }}
@@ -114,7 +114,7 @@ jobs:
         env:
           NODE_OPTIONS: --use-openssl-ca
         with:
-          bun-version: "1.4.4"
+          bun-version: "1.4.5"
 
       - name: Verify Bun certificate distrust
         working-directory: ${{ github.workspace }}

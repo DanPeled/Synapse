@@ -28,7 +28,7 @@ vision runtime. This is a fork of `DanPeled/Synapse`.
 
 ## JavaScript frontends — Bun only
 
-- Bun **1.4.4** is pinned in `.bun-version`, each frontend's `packageManager`,
+- Bun **1.4.5** is pinned in `.bun-version`, each frontend's `packageManager`,
   and `bun.lock`. **Never use npm or pnpm**: do not add `package-lock.json` or
   `pnpm-lock.yaml`; run `bun install --frozen-lockfile`.
 - Builds: `synapse_ui` → `bun run build`; `synapse_sim` → `bun run build:headless`

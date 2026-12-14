@@ -8,7 +8,7 @@ generated Linux images and repository CI. It is not a general dependency audit.
 
 | Component | Selected update or check |
 | --- | --- |
-| Bun | Official 1.4.4, with its actual embedded roots audited before dependency installation |
+| Bun | Official 1.4.5, with its actual embedded roots audited before dependency installation |
 | Python certificates | Certifi 2026.10.23, newer than the fixed 2026.10.18 release; runtime dependency minimum enforced |
 | pip | Official 26.3, including an audit of its separate vendored Certifi bundle |
 | Java CI | Latest available Temurin 17 patch via `check-latest`; official 17.0.21+9 public trust store independently checked |
@@ -80,7 +80,7 @@ through this manifest. It is not equivalent to Armbian's detached-signature chec
 
 Regression tests exercise known affected public root fixtures, preservation of
 unrelated roots, required hostname/certificate verification, pip bootstrap,
-browser URL restrictions and archive traversal rejection. Actual Bun 1.4.4,
+browser URL restrictions and archive traversal rejection. Actual Bun 1.4.5,
 Certifi 2026.10.23 and pip 26.3 bundles passed inspection. The checksum-verified
 official Temurin 17.0.21+9 archive's public `cacerts` passed inspection. A root
 container integration check confirmed that a seeded affected custom root is
@@ -108,7 +108,7 @@ Rebuild and reflash old images; source changes do not update deployed devices.
 - [Certifi official package 2026.10.23](https://pypi.org/project/certifi/2026.10.23/)
 - [Certifi maintainer follow-up](https://github.com/certifi/python-certifi/issues/439)
 - [Bun affected-root issue](https://github.com/oven-sh/bun/issues/46526)
-- [Bun 1.4.4 release](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.4)
+- [Bun 1.4.5 release](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5)
 - [Temurin response and exact root scope](https://adoptium.net/news/2026/10/temurin-october-2026-emudhra)
 - [Temurin 17.0.21+9 binaries and checksums](https://github.com/adoptium/temurin17-binaries/releases/tag/jdk-17.0.21%2B9)
 - [pip HTTPS certificate documentation](https://pip.pypa.io/en/stable/topics/https-certificates/)
