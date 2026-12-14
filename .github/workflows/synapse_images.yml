@@ -286,11 +286,13 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
       # The builder re-verifies SHA256 and the Armbian signature on every use,
       # so a cached download keyed by the official URL hash stays safe.
+      # Exact key only: a prefix restore-key would restore another board's (or an
+      # older release's) base image, and the next save would carry it along, so
+      # every board's cache would snowball towards the repository cache limit.
       - uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/synapse-image/downloads
           key: synapse-base-${{ steps.basekey.outputs.key }}
-          restore-keys: synapse-base-
       - name: Cache downloaded apt packages
         id: aptkey
         run: |

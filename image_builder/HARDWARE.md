@@ -233,7 +233,10 @@ appears, because FRC robots may carry no wireless device besides the robot
 radio. Nothing is removed: `sudo rfkill unblock wifi` turns Wi-Fi back on until
 the next boot, and deleting `/etc/udev/rules.d/61-synapse-radios-off.rules` stops
 the block at boot. `systemd-rfkill` is masked so a saved unblocked state is never
-restored on its own.
+restored on its own. On the Pi 4 and CM4 the Bluetooth controller is also
+disabled by `dtoverlay=disable-bt` (it shares the header UART), so it cannot be
+unblocked there. None of this changes board firmware: the radios work normally
+under any other OS or card.
 
 The image includes `gpiod` tools and official `python-periphery` 2.5.0 in the
 runtime virtual environment, exposing `GPIO`, `SPI`, `PWM` and `Serial` APIs.

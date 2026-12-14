@@ -189,9 +189,15 @@ may carry no wireless device besides the robot radio. Drivers and firmware stay
 installed: `sudo rfkill unblock wifi` (or `bluetooth`) turns a radio back on
 until the next boot, and deleting `/etc/udev/rules.d/61-synapse-radios-off.rules`
 stops the block at boot. `systemd-rfkill` is masked so a radio never comes back
-on by itself after a reboot. Root stays ext4 with Armbian's RAM logging and boot-time filesystem repair;
-it is not read-only, so abrupt robot power-offs are recovered at the next boot. Board-specific UART/PWM provisioning frees the
-Raspberry Pi Bluetooth UART and analogue-audio PWM resources; see the hardware notes.
+on by itself after a reboot. On the Pi 4 and CM4, Bluetooth is also switched off
+in `/boot/firmware/config.txt` (`dtoverlay=disable-bt`) because it shares the
+header UART, so unblocking it has no effect there. All of this lives on the
+flashed card: another OS on the same board uses its radios normally.
+
+Root stays ext4 with Armbian's RAM logging and boot-time filesystem repair; it is
+not read-only, so abrupt robot power-offs are recovered at the next boot.
+Board-specific UART/PWM provisioning frees the Raspberry Pi Bluetooth UART and
+analogue-audio PWM resources; see the hardware notes.
 Q6A boot media and UFS conversion still require the board vendor's instructions.
 Do not attach multiple clones with identical partition identifiers at once.
 
