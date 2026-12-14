@@ -336,7 +336,7 @@ def test_shared_pi_firmware_respects_model_filters_and_enables_cm4_usb_c(
     ).read_text() == "console=tty1 root=UUID=keep rootwait\n"
 
 
-def test_gadget_boards_require_configfs_rndis_and_ecm(tmp_path):
+def test_gadget_boards_require_configfs_ncm_and_rndis(tmp_path):
     boot = tmp_path / "boot"
     boot.mkdir()
     base = [f"CONFIG_{n}=y" for n in ("GPIO_CDEV", "SPI_SPIDEV", "PWM", "SYSFS")]
@@ -345,35 +345,51 @@ def test_gadget_boards_require_configfs_rndis_and_ecm(tmp_path):
     config.write_text("\n".join(base + ["CONFIG_USB_ETH=m", "CONFIG_USB_ETH_RNDIS=y"]))
     with pytest.raises(ValueError, match="CONFIG_USB_CONFIGFS"):
         hardware.check_kernel(tmp_path)
-    config.write_text(
-        "\n".join(
-            base
-            + [
-                "CONFIG_USB_CONFIGFS=m",
-                "CONFIG_USB_CONFIGFS_RNDIS=y",
-                "CONFIG_USB_CONFIGFS_ECM=y",
-            ]
-        )
-    )
+    configfs = ["CONFIG_USB_CONFIGFS=m", "CONFIG_USB_CONFIGFS_RNDIS=y"]
+    config.write_text("\n".join(base + configfs))
+    with pytest.raises(ValueError, match="CONFIG_USB_CONFIGFS_NCM"):
+        hardware.check_kernel(tmp_path)
+    config.write_text("\n".join(base + configfs + ["CONFIG_USB_CONFIGFS_NCM=y"]))
     hardware.check_kernel(tmp_path)
 
 
-def test_usb_gadget_presents_windows_rndis_descriptors():
+def test_usb_gadget_offers_ncm_first_and_rndis_as_fallback():
     script = (hardware.HERE / "synapse-usb-ethernet").read_text()
     # Legacy g_ether has no MS OS descriptors: Windows binds it as a COM port.
     assert "modprobe g_ether" not in script
     for needle in (
         "echo 1 > os_desc/use",
         "echo MSFT100 > os_desc/qw_sign",
-        "echo RNDIS > functions/rndis.usb0/os_desc/interface.rndis/compatible_id",
-        "echo 5162001 > functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id",
+        "echo WINNCM > functions/ncm.usb0/os_desc/interface.ncm/compatible_id",
         "ln -s configs/c.1 os_desc/",
-        "ln -s functions/rndis.usb0 configs/c.1/",
-        "ln -s functions/ecm.usb0 configs/c.2/",
+        "ln -s functions/ncm.usb0 configs/c.1/",
+        "ln -s functions/rndis.usb0 configs/c.2/",
     ):
         assert needle in script, needle
-    # Windows only ever selects configuration 1, so RNDIS must be in it.
-    assert script.index("configs/c.1/") < script.index("functions/ecm.usb0")
+    # Windows and macOS only ever select configuration 1, so NCM must be in it.
+    assert script.index("configs/c.1/") < script.index("mkdir functions/rndis.usb0")
+    assert "ecm.usb0" not in script
+    # Windows needs the compatible ID; it must not be silently skipped.
+    assert "[[ -d functions/ncm.usb0/os_desc" not in script
+    # Each function's interface gets distinct, derived MAC addresses.
+    assert '"02:$mac_suffix" > functions/ncm.usb0/dev_addr' in script
+    assert '"02:$rndis_suffix" > functions/rndis.usb0/dev_addr' in script
+
+
+def test_radios_are_soft_blocked_not_removed(tmp_path):
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc/hosts").write_text("127.0.0.1 localhost\n")
+    hardware.configure_common(tmp_path)
+    rule = (tmp_path / hardware.RADIOS_OFF_RULE).read_text()
+    active = [line for line in rule.splitlines() if line and not line.startswith("#")]
+    # A soft block only: no driver blacklist, firmware removal or device-tree change.
+    assert active == [
+        'ACTION=="add", SUBSYSTEM=="rfkill", ATTR{type}=="wlan|bluetooth", ATTR{soft}="1"'
+    ]
+    assert "rfkill unblock" in rule
+    assert hardware.RFKILL_RESTORE_UNITS == ("systemd-rfkill.service", "systemd-rfkill.socket")
+    install = (hardware.HERE / "install.sh").read_text()
+    assert "systemctl mask systemd-rfkill.service systemd-rfkill.socket" in install
 
 
 def test_gadget_network_wins_over_netplan_usb_match():
@@ -422,3 +438,105 @@ def test_pi_overlay_restore_runs_after_armbian_overlay_refresh(tmp_path, monkeyp
         assert "synapse-rp1-pwm.dtbo" in hook.read_text()
         if os.name == "posix":
             assert hook.stat().st_mode & 0o111
+
+
+A5E_BASE = """/dts-v1/;
+/ { model = "Radxa Cubie A5E"; compatible = "radxa,cubie-a5e", "allwinner,sun55i-a527";
+    soc { pio: pinctrl@2000000 {
+            uart0_pb_pins: uart0-pb-pins { pins = "PB9", "PB10"; function = "uart0"; allwinner,pinmux = <2>; };
+        };
+        uart0: serial@2500000 { status = "okay"; };
+        spi1: spi@4026000 { compatible = "allwinner,sun55i-a523-spi"; #address-cells = <1>; #size-cells = <0>; status = "disabled"; };
+    };
+};"""
+
+
+def make_a5e_root(tmp_path, base=A5E_BASE):
+    root = tmp_path / "root"
+    dtb = root / "boot/dtb/allwinner/sun55i-a527-cubie-a5e.dtb"
+    dtb.parent.mkdir(parents=True)
+    source = tmp_path / "a5e.dts"
+    source.write_text(base)
+    hardware.compile_overlay(source, dtb)
+    # Shape of Armbian's community radxa-cubie-a5e armbianEnv.txt.
+    (root / "boot/armbianEnv.txt").write_text(
+        "verbosity=1\nbootlogo=false\nconsole=both\noverlay_prefix=sun55i-a527 sun55i-t527\n"
+        "fdtfile=sun55i-a527-cubie-a5e.dtb\nrootdev=UUID=keep\nrootfstype=ext4\n"
+    )
+    return root, dtb
+
+
+@pytest.mark.skipif(not HAS_DTC, reason="Device tree compiler required")
+def test_a5e_overlay_enables_header_spi1_on_pb11_to_pb14(tmp_path):
+    root, dtb = make_a5e_root(tmp_path)
+    for _ in range(2):
+        report = hardware.configure_allwinner(root, "radxa-cubie-a5e")
+    overlay = root / "boot/overlay-user/synapse-a5e-spi.dtbo"
+    combined = tmp_path / "combined.dtb"
+    hardware.merge_overlay(dtb, [overlay], combined)
+    spi = hardware.symbol_path(combined, "spi1")
+    assert hardware.dt_string(combined, spi, "status") == "okay"
+    assert hardware.dt_string(combined, f"{spi}/userspace-spi@0", "compatible") == "synapse,userspace-spi"
+    group = "/soc/pinctrl@2000000/synapse-spi1-pb-pins"
+    assert hardware.dt_string(combined, group, "pins").split() == ["PB11", "PB12", "PB13", "PB14"]
+    assert hardware.dt_string(combined, group, "function") == "spi1"
+    mux = subprocess.check_output(["fdtget", str(combined), group, "allwinner,pinmux"], text=True)
+    assert mux.split() == ["4"]
+    env = (root / "boot/armbianEnv.txt").read_text()
+    # Repeated provisioning neither duplicates settings nor drops boot identity.
+    assert env.count("user_overlays=") == 1 and "user_overlays=synapse-a5e-spi\n" in env
+    assert "console=none\n" in env and "console=both" not in env
+    assert "extraargs=console=tty1\n" in env
+    assert "rootdev=UUID=keep\n" in env and "fdtfile=sun55i-a527-cubie-a5e.dtb\n" in env
+    assert report["usb_c_gadget"] and report["pwm_pins"] == []
+
+
+@pytest.mark.skipif(not HAS_DTC, reason="Device tree compiler required")
+def test_a5e_rejects_another_board_tree(tmp_path):
+    root, _ = make_a5e_root(
+        tmp_path, A5E_BASE.replace('"radxa,cubie-a5e", ', "").replace("Cubie A5E", "Other")
+    )
+    with pytest.raises(ValueError, match="Unexpected device tree"):
+        hardware.configure_allwinner(root, "radxa-cubie-a5e")
+
+
+def test_a5e_keeps_existing_extraargs(tmp_path):
+    text = hardware.add_words("extraargs=quiet\nrootdev=UUID=keep\n", "extraargs", ["console=tty1"])
+    assert "extraargs=quiet console=tty1\n" in text and "rootdev=UUID=keep\n" in text
+    assert hardware.add_words(text, "extraargs", ["console=tty1"]).count("console=tty1") == 1
+
+
+@pytest.mark.skipif(not HAS_DTC, reason="Device tree compiler required")
+def test_a5e_drops_existing_header_serial_console(tmp_path):
+    root, _ = make_a5e_root(tmp_path)
+    env = root / "boot/armbianEnv.txt"
+    env.write_text(env.read_text() + "extraargs=quiet console=ttyS0,115200n8 console=ttyS0\n")
+    hardware.configure_allwinner(root, "radxa-cubie-a5e")
+    assert "extraargs=quiet console=tty1\n" in env.read_text()
+
+
+def test_locale_and_timezone_are_preset_without_generation():
+    install = (hardware.HERE / "install.sh").read_text()
+    for needle in (
+        "printf 'LANG=C.UTF-8\\n' > /etc/default/locale",
+        "ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime",
+        "printf 'Etc/UTC\\n' > /etc/timezone",
+    ):
+        assert needle in install, needle
+    # C.UTF-8 is built into glibc: nothing may depend on locale-gen.
+    assert "locale-gen" not in install
+    validate = (hardware.HERE / "validate.sh").read_text()
+    assert "LANG=C.UTF-8" in validate and "Etc/UTC" in validate
+
+
+def test_ssh_accepts_the_documented_default_logins(tmp_path):
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "etc/hosts").write_text("127.0.0.1 localhost\n")
+    hardware.configure_common(tmp_path)
+    dropin = tmp_path / hardware.SSH_LOGINS
+    # A low number: sshd keeps the first value it reads for each keyword.
+    assert dropin.name.startswith("10-") and dropin.parent.name == "sshd_config.d"
+    lines = {line for line in dropin.read_text().splitlines() if not line.startswith("#")}
+    assert lines == {"PermitRootLogin yes", "PasswordAuthentication yes"}
+    validate = (hardware.HERE / "validate.sh").read_text()
+    assert "sshd -T" in validate and "permitrootlogin yes" in validate

@@ -32,11 +32,14 @@ apt-get "${apt_options[@]}" install --yes --only-upgrade --no-install-recommends
 apt-get "${apt_options[@]}" install --yes --no-install-recommends \
     python3 ca-certificates xz-utils libgl1 libglib2.0-0 libatomic1 libstdc++6 \
     openssh-server avahi-daemon v4l-utils unzip sudo iproute2 \
-    device-tree-compiler gpiod python3-libgpiod netplan.io
+    device-tree-compiler gpiod python3-libgpiod netplan.io rfkill
 python3 /tmp/synapse-build/tls_policy.py debian
 board=$(python3 -c 'import json; print(json.load(open("image-metadata.json"))["armbian_board"])')
 python3 /tmp/synapse-build/hardware.py configure --board "$board"
 install -D -m 0644 hardware.py /usr/lib/synapse-image/hardware.py
+# The radios-off udev rule must win at every boot: systemd-rfkill would restore
+# a radio a team unblocked before the last shutdown.
+systemctl mask systemd-rfkill.service systemd-rfkill.socket
 netplan generate
 case $board in
     radxa-dragon-q6a|radxa-dragon-q8b)
@@ -47,6 +50,14 @@ case $board in
         ;;
     rpi4b)
         systemctl mask serial-getty@serial0.service serial-getty@ttyAMA0.service serial-getty@ttyS0.service hciuart.service
+        # Never flash the bootloader EEPROM on its own at boot; users update it
+        # deliberately (rpi-eeprom-update -a, or Raspberry Pi Imager).
+        systemctl mask rpi-eeprom-update.service
+        ;;
+    radxa-cubie-a5e)
+        # hardware.py moves the kernel console off header pins 8/10 (UART0,
+        # ttyS0); no login console may use them either.
+        systemctl mask serial-getty@ttyS0.service
         ;;
     rock-5b|rock-5c)
         # hardware.py pins the kernel console to the display (console=display)
@@ -87,7 +98,22 @@ apt-get "${apt_options[@]}" install --yes --no-install-recommends "${python_runt
 python3 /tmp/synapse-build/runtime_libraries.py check /opt/synapse-python
 /opt/synapse-python/bin/python3.12 -c 'import ssl, sqlite3, bz2, lzma, zlib, ctypes, readline, venv'
 id synapse >/dev/null 2>&1 || useradd --create-home --shell /bin/bash synapse
-# No shared image password. Retain Armbian's first-login credential setup.
+# Known default credentials (root/root, synapse/synapse), like the roboRIO and
+# other FRC coprocessor images, so no keyboard or display is needed to set up.
+# Teams can change them with passwd. Armbian's interactive first-login wizard
+# is skipped: it runs while /root/.not_logged_in_yet exists and the console
+# autologin overrides are present, and removes both itself once it completes.
+printf '%s\n' root:root synapse:synapse | chpasswd
+rm -f /root/.not_logged_in_yet \
+    /etc/systemd/system/getty@.service.d/override.conf \
+    /etc/systemd/system/getty@tty1.service.d/override.conf \
+    /etc/systemd/system/serial-getty@.service.d/override.conf \
+    /etc/systemd/system/serial-getty@ttyGS0.service.d/override.conf
+# Preset what that wizard would otherwise ask for. C.UTF-8 is built into glibc,
+# so no locale generation is needed; the clock stays on UTC.
+printf 'LANG=C.UTF-8\n' > /etc/default/locale
+ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime
+printf 'Etc/UTC\n' > /etc/timezone
 usermod -aG video synapse
 if getent group render >/dev/null; then usermod -aG render synapse; fi
 for group in gpio spi dialout; do

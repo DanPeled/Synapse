@@ -32,15 +32,15 @@
 ## Direct coprocessor connection
 
 On boards with a device-mode USB-C port (Raspberry Pi 4/5, CM4/CM5, Orange Pi 5
-/ 5 Plus, ROCK 5B), the Synapse image runs a USB-C Ethernet gadget (RNDIS with
-Microsoft OS descriptors for Windows, CDC-ECM for Linux). Connect the board to
-a computer with a USB data cable: the board is `10.12.194.1/28` and runs a DHCP
+/ 5 Plus, ROCK 5B, Cubie A5E), the Synapse image runs a USB-C Ethernet gadget
+(CDC-NCM, with RNDIS as a fallback configuration). Connect the board to a
+computer with a USB data cable: the board is `10.12.194.1/28` and runs a DHCP
 server on that link, so the computer gets an address automatically and SSH,
-deploy, and the dashboard work with no manual network setup on Windows or
-Linux. macOS is not a supported USB-C host. Open http://10.12.194.1:3000 if
-mDNS is unavailable.
+deploy, and the dashboard work with no driver installs or network setup on
+Windows 11, macOS 15 or later, and Linux. Open http://10.12.194.1:3000 if mDNS
+is unavailable. Log in with `root`/`root` or `synapse`/`synapse`.
 
-Boards without a device-mode USB-C port (ROCK 5C, Dragon Q6A/Q8B, Cubie A7Z)
+Boards without a device-mode USB-C port (ROCK 5C, Dragon Q6A/Q8B)
 can be connected straight to a computer's Ethernet port instead: with no DHCP
 server both ends pick IPv4 link-local addresses, and the board tries
 `169.254.194.1` first on its built-in Ethernet. Open http://synapse.local:3000,

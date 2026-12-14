@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import re
 import subprocess
 import urllib.request
 import zipfile
@@ -92,12 +93,12 @@ def test_recommended_kernel_wins_within_same_release():
     assert build.select_image({"assets": [current, vendor]}, "orangepi5") == vendor
 
 
-def community_asset(board="cubie-a7z", version="26.11.0-trunk.130", **changes):
+def community_asset(board="cubie-a5e", version="26.11.0-trunk.130", **changes):
     """A community (csc) build: GitHub release asset, cache.armbian.com sidecars."""
     source_board = build.BOARDS[board]["armbian_board"]
     filename = (
         f"Armbian_community_{version}_{source_board.capitalize()}"
-        f"_trixie_vendor_6.6.98_minimal.img.xz"
+        f"_trixie_current_6.18.64_minimal.img.xz"
     )
     url = f"https://github.com/armbian/community/releases/download/{version}/{filename}"
     cache = f"https://cache.armbian.com/artifacts/{source_board}/archive/{filename}"
@@ -106,7 +107,7 @@ def community_asset(board="cubie-a7z", version="26.11.0-trunk.130", **changes):
         "board_support": "csc",
         "variant": "minimal",
         "distro": "trixie",
-        "branch": "vendor",
+        "branch": "current",
         "armbian_version": version,
         "file_url": url,
         "file_url_sha": cache + ".sha",
@@ -117,7 +118,7 @@ def community_asset(board="cubie-a7z", version="26.11.0-trunk.130", **changes):
         "promoted": "true",
         "download_repository": "community",
         "file_date": "2026-11-01T00:00:00Z",
-        "kernel_version": "6.6.98",
+        "kernel_version": "6.18.64",
     }
     result.update(changes)
     return result
@@ -125,7 +126,7 @@ def community_asset(board="cubie-a7z", version="26.11.0-trunk.130", **changes):
 
 def test_community_build_is_accepted_only_where_the_board_opts_in():
     cubie = community_asset()
-    assert build.select_image({"assets": [cubie]}, "cubie-a7z") == cubie
+    assert build.select_image({"assets": [cubie]}, "cubie-a5e") == cubie
     with pytest.raises(build.BuildError, match="no supported stable"):
         build.select_image({"assets": [cubie]}, "rpi4b")
     with pytest.raises(build.BuildError, match="no supported stable"):
@@ -144,7 +145,7 @@ def test_community_build_is_accepted_only_where_the_board_opts_in():
 )
 def test_malformed_community_records_are_rejected(change):
     with pytest.raises(build.BuildError):
-        build.select_image({"assets": [community_asset(**change)]}, "cubie-a7z")
+        build.select_image({"assets": [community_asset(**change)]}, "cubie-a5e")
 
 
 def test_prepare_accepts_cache_artifact_sidecars_only_for_opted_in_community_boards(
@@ -170,10 +171,11 @@ def test_prepare_accepts_cache_artifact_sidecars_only_for_opted_in_community_boa
     work = tmp_path / "work"
     work.mkdir()
     base, metadata = build.prepare(
-        "cubie-a7z", {"assets": [community_asset()]}, wheel, work, tarball
+        "cubie-a5e", {"assets": [community_asset()]}, wheel, work, tarball
     )
     assert build.sha256(base) == base_hash
-    assert metadata["armbian_board"] == "cubie-a7z"
+    assert metadata["armbian_board"] == "radxa-cubie-a5e"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", metadata["build_date"])
     assert metadata["base"]["armbian_version"] == "26.11.0-trunk.130"
     assert metadata["base"]["download_repository"] == "community"
 
@@ -188,9 +190,9 @@ def test_prepare_accepts_cache_artifact_sidecars_only_for_opted_in_community_boa
 
 
 def test_stable_release_beats_older_community_trunk_for_opted_in_board():
-    conf = asset("cubie-a7z", version="26.11.2")
+    conf = asset("cubie-a5e", version="26.11.2")
     trunk = community_asset(version="26.11.0-trunk.130")
-    assert build.select_image({"assets": [trunk, conf]}, "cubie-a7z") == conf
+    assert build.select_image({"assets": [trunk, conf]}, "cubie-a5e") == conf
 
 
 def test_branch_pin_selects_only_that_kernel_branch():
@@ -204,9 +206,9 @@ def test_branch_pin_selects_only_that_kernel_branch():
 
 def test_recommended_image_beats_same_version_community_trunk():
     # (26, 11, 0, 130) would otherwise sort above the stable (26, 11, 0).
-    conf = asset("cubie-a7z", version="26.11.0")
+    conf = asset("cubie-a5e", version="26.11.0")
     trunk = community_asset(version="26.11.0-trunk.130")
-    assert build.select_image({"assets": [trunk, conf]}, "cubie-a7z") == conf
+    assert build.select_image({"assets": [trunk, conf]}, "cubie-a5e") == conf
 
 
 @pytest.mark.parametrize(
@@ -491,3 +493,21 @@ def test_shell_scripts_parse():
     ]
     for script in scripts:
         subprocess.run(["bash", "-n", str(script)], check=True)
+
+
+def test_output_filename_identifies_the_build():
+    metadata = {
+        "wheel": {"version": "2027.0.0a1"},
+        "image_target": "raspberrypi",
+        "base": {"armbian_version": "26.11.3"},
+        "build_date": "2026-12-14",
+        "builder_commit": "4157badbd88892218f4bfcadd0b8360bc4130b68",
+        "builder_dirty": False,
+    }
+    assert build.output_filename(metadata) == (
+        "synapse-2027.0.0a1-raspberrypi-20261214-4157bad-armbian-26.11.3.img.xz"
+    )
+    metadata["builder_dirty"] = True
+    assert build.output_filename(metadata) == (
+        "synapse-2027.0.0a1-raspberrypi-20261214-4157bad-dirty-armbian-26.11.3.img.xz"
+    )

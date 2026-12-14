@@ -94,22 +94,51 @@ QCOM_ENV_HEADER = (
     "# This board boots with GRUB. Only overlay_prefix, overlays and "
     "user_overlays are read from this file.\n"
 )
-# Allwinner boards apply overlays listed in armbianEnv.txt at boot; SPI1 is
-# already enabled with spidev in the base tree, so only UART/PWM need overlays.
+# Allwinner boards boot through Armbian's U-Boot script, which applies every
+# /boot/overlay-user/<name>.dtbo listed in user_overlays= in armbianEnv.txt.
+# Armbian ships no sun55i overlays, so the header SPI overlay is our own.
 ALLWINNER = {
-    "cubie-a7z": {
-        "dtb": "allwinner/sun60i-a733-cubie-a7z.dtb",
-        # The vendor tree carries only SoC compatibles, so pin the board model.
-        "compatible": ["allwinner,a733", "arm,sun60iw2p1"],
-        "model": "Radxa Cubie A7Z",
-        "overlay_dir": "dtb/allwinner/overlay",
-        "overlays": ["sun60i-a733-uart2", "sun60i-a733-pwm0"],
-        "symbols": ("spi1", "uart2", "pwm0_0"),
+    "radxa-cubie-a5e": {
+        "dtb": "allwinner/sun55i-a527-cubie-a5e.dtb",
+        "compatible": ["radxa,cubie-a5e"],
+        "model": "Radxa Cubie A5E",
+        "overlay": "synapse-a5e-spi.dts",
+        "symbols": ("spi1",),
+        # Header pins 8/10 are UART0 (PB9/PB10, /dev/ttyS0), the board's serial
+        # console. Its boot.scr adds console=ttyS0 for console=display and
+        # console=both; any other value adds no console argument, and
+        # extraargs then keeps the kernel console on the display alone.
+        "armbian_env": {"console": "none"},
+        "extraargs": ["console=tty1"],
+        "serial_console": "ttyS0",
         "spi_pins": [19, 21, 23, 24],
-        "uart_pins": [7, 11],
-        "pwm_pins": [36],
+        "uart_pins": [8, 10],
+        # The header pins can mux PWM0, but Armbian's mainline A527 tree has no
+        # PWM controller node and the kernel has no pwm-gpio driver.
+        "pwm_pins": [],
+        "pwm": "unavailable: no PWM controller in Armbian's mainline A527 device tree",
     },
 }
+# FRC robot rules allow no wireless device besides the robot radio. Soft-block
+# Wi-Fi and Bluetooth as each radio appears; drivers and firmware stay installed,
+# so `rfkill unblock` turns them back on until the next boot. install.sh masks
+# systemd-rfkill, which would otherwise restore a saved unblocked state at boot.
+RADIOS_OFF_RULE = "etc/udev/rules.d/61-synapse-radios-off.rules"
+RADIOS_OFF = """# Synapse: Wi-Fi and Bluetooth are soft-blocked at every boot (FRC robots may
+# carry no wireless device besides the robot radio). Drivers and firmware stay
+# installed. `sudo rfkill unblock wifi` (or bluetooth) turns a radio on until the
+# next boot; delete this file to stop blocking them at boot.
+ACTION=="add", SUBSYSTEM=="rfkill", ATTR{type}=="wlan|bluetooth", ATTR{soft}="1"
+"""
+RFKILL_RESTORE_UNITS = ("systemd-rfkill.service", "systemd-rfkill.socket")
+# The documented default logins (root/root, synapse/synapse) must work over SSH
+# whatever the Armbian base ships. sshd reads sshd_config.d/*.conf first and the
+# first value of a keyword wins, so a low-numbered drop-in takes precedence.
+SSH_LOGINS = "etc/ssh/sshd_config.d/10-synapse-logins.conf"
+SSH_LOGINS_CONF = """# Synapse: known default logins over SSH (root/root, synapse/synapse).
+PermitRootLogin yes
+PasswordAuthentication yes
+"""
 PI_DTBS = {
     "Pi 4": ["bcm2711-rpi-4-b.dtb"],
     "Pi 5": ["bcm2712-rpi-5-b.dtb", "bcm2712-d-rpi-5-b.dtb"],
@@ -196,11 +225,11 @@ def check_kernel(root, gadget=True, rp1=False, require_pwm_gpio=False):
         raise ValueError("No auditable kernel configuration in the image")
     required = ["CONFIG_GPIO_CDEV", "CONFIG_SPI_SPIDEV", "CONFIG_PWM", "CONFIG_SYSFS"]
     if gadget:
-        # synapse-usb-ethernet builds a configfs RNDIS + CDC-ECM gadget.
+        # synapse-usb-ethernet builds a configfs CDC-NCM + RNDIS gadget.
         required += [
             "CONFIG_USB_CONFIGFS",
+            "CONFIG_USB_CONFIGFS_NCM",
             "CONFIG_USB_CONFIGFS_RNDIS",
-            "CONFIG_USB_CONFIGFS_ECM",
         ]
     if rp1:
         required += ["CONFIG_PWM_BCM2835", "CONFIG_PWM_RP1", "CONFIG_USB_DWC2"]
@@ -460,45 +489,63 @@ dtb=/boot/armbian-dtb-$1
     }
 
 
+def add_words(text, name, words):
+    """Append words to a space-separated env-file setting, keeping existing ones."""
+    old = re.search(rf"^{re.escape(name)}=(.*)$", text, re.M)
+    existing = old.group(1).split() if old else []
+    return setting(text, name, " ".join(dict.fromkeys(existing + words)))
+
+
+def allwinner_overlay_name(board):
+    return ALLWINNER[board]["overlay"].removesuffix(".dts")
+
+
 def configure_allwinner(root, board):
     profile = ALLWINNER[board]
     boot = root / "boot"
     # Armbian's dtb symlink must resolve inside this image, not on the host.
-    directory = boot / profile["overlay_dir"]
-    overlays = [directory / f"{name}.dtbo" for name in profile["overlays"]]
     base = boot / "dtb" / profile["dtb"]
-    if not base.is_file() or not all(p.is_file() for p in overlays):
-        raise ValueError(f"{board}: expected official header overlays are unavailable")
+    env = boot / "armbianEnv.txt"
+    if not base.is_file() or not env.is_file():
+        raise ValueError(f"{board}: board device tree or armbianEnv.txt is unavailable")
     compatible(base, profile["compatible"])
-    model = subprocess.check_output(
-        ["fdtget", "-t", "s", str(base), "/", "model"], text=True
-    ).strip()
+    model = dt_string(base, "/", "model")
     if model != profile["model"]:
         raise ValueError(f"Unexpected device tree model for {board}: {model}")
-    # Test the complete combination against the board tree, not each alone.
+    name = allwinner_overlay_name(board)
+    # /boot is vfat on this board: permissions come from the mount, and an
+    # explicit chmod would fail there.
+    overlay = boot / "overlay-user" / f"{name}.dtbo"
+    compile_overlay(HERE / "overlays" / profile["overlay"], overlay)
+    # Test the overlay against the board's actual tree, as U-Boot applies it.
     with tempfile.TemporaryDirectory() as temporary:
         combined = Path(temporary) / "combined.dtb"
-        merge_overlay(base, overlays, combined)
+        merge_overlay(base, [overlay], combined)
         for symbol in profile["symbols"]:
-            path = subprocess.check_output(
-                ["fdtget", "-t", "s", str(combined), "/__symbols__", symbol], text=True
-            ).strip()
-            state = subprocess.check_output(
-                ["fdtget", "-t", "s", str(combined), path, "status"], text=True
-            ).strip()
-            if state != "okay":
+            if dt_string(combined, symbol_path(combined, symbol), "status") != "okay":
                 raise ValueError(f"{board}: overlay did not enable {symbol}")
-    env = boot / "armbianEnv.txt"
-    text = env.read_text()
-    old = re.search(r"^overlays=(.*)$", text, re.M)
-    existing = old.group(1).split() if old else []
-    text = setting(text, "overlays", " ".join(dict.fromkeys(existing + profile["overlays"])))
+    text = add_words(env.read_text(), "user_overlays", [name])
+    for key, value in profile["armbian_env"].items():
+        text = setting(text, key, value)
+    # Drop any existing serial console on the header UART, in every baud-rate
+    # form, before pinning the kernel console to the display.
+    serial = profile["serial_console"]
+    old = re.search(r"^extraargs=(.*)$", text, re.M)
+    if old:
+        kept = [
+            word
+            for word in old.group(1).split()
+            if not re.fullmatch(rf"console={serial}(,.*)?", word)
+        ]
+        text = setting(text, "extraargs", " ".join(kept))
+    text = add_words(text, "extraargs", profile["extraargs"])
     env.write_text(text)
     return {
-        **profile,
-        "pwm": "hardware",
-        "usb_c_gadget": False,
-        "usb_c_reason": "usbc0 is host-only (OTG broken); the board networks over WiFi 6",
+        "spi_pins": profile["spi_pins"],
+        "uart_pins": profile["uart_pins"],
+        "pwm_pins": profile["pwm_pins"],
+        "pwm": profile["pwm"],
+        "usb_c_gadget": True,
     }
 
 
@@ -536,6 +583,8 @@ def configure_common(root):
         DIRECT_LINK_DROPIN,
     )
     write(root, "etc/modules-load.d/synapse-io.conf", "spidev\n")
+    write(root, RADIOS_OFF_RULE, RADIOS_OFF)
+    write(root, SSH_LOGINS, SSH_LOGINS_CONF)
 
 
 def configure(root, board):
@@ -549,7 +598,7 @@ def configure(root, board):
         check_kernel(root, gadget=False, require_pwm_gpio=True)
         report = configure_qcom(root, board)
     elif board in ALLWINNER:
-        check_kernel(root, gadget=False)
+        check_kernel(root, gadget=True)
         report = configure_allwinner(root, board)
     else:
         raise ValueError(f"Unsupported hardware profile: {board}")
@@ -581,6 +630,11 @@ def validate(root):
         raise ValueError("Default appliance hostname is missing")
     services = xml.parse(root / "etc/avahi/services/synapse.service")
     assert services.find(".//service/port").text == "3000"
+    assert (root / RADIOS_OFF_RULE).read_text() == RADIOS_OFF
+    assert (root / SSH_LOGINS).read_text() == SSH_LOGINS_CONF
+    for unit in RFKILL_RESTORE_UNITS:
+        masked = root / "etc/systemd/system" / unit
+        assert masked.is_symlink() and str(masked.readlink()) == "/dev/null", unit
     assert (root / "etc/synapse-image/usb-gadget-enabled").exists() == report[
         "usb_c_gadget"
     ]
@@ -602,6 +656,9 @@ def validate(root):
             hooks = sorted(path.name for path in (root / directory).iterdir())
             # Our restore must be the last hook, after any overlay refresh.
             assert hooks[-1] == PI_OVERLAY_HOOK, f"{directory} order: {hooks}"
+        # Bootloader EEPROM updates are left to the user, not done at boot.
+        updater = root / "etc/systemd/system/rpi-eeprom-update.service"
+        assert updater.is_symlink() and str(updater.readlink()) == "/dev/null"
     elif board in QCOM:
         for tree in (root / "boot").glob("armbian-dtb-*"):
             status = subprocess.check_output(
@@ -629,8 +686,19 @@ def validate(root):
         for key, value in ROCKCHIP[board].get("armbian_env", {}).items():
             assert re.search(rf"^{key}={re.escape(value)}$", env, re.M)
     elif board in ALLWINNER:
+        profile = ALLWINNER[board]
+        name = allwinner_overlay_name(board)
+        assert (root / "boot/overlay-user" / f"{name}.dtbo").is_file()
         env = (root / "boot/armbianEnv.txt").read_text()
-        assert all(name in env for name in ALLWINNER[board]["overlays"])
+        listed = re.search(r"^user_overlays=(.*)$", env, re.M)
+        assert listed and name in listed.group(1).split()
+        for key, value in profile["armbian_env"].items():
+            assert re.search(rf"^{key}={re.escape(value)}$", env, re.M)
+        extra = re.search(r"^extraargs=(.*)$", env, re.M)
+        assert extra and all(arg in extra.group(1).split() for arg in profile["extraargs"])
+        console = profile["serial_console"]
+        getty = root / f"etc/systemd/system/serial-getty@{console}.service"
+        assert getty.is_symlink() and str(getty.readlink()) == "/dev/null"
     print(json.dumps(report, indent=2))
 
 

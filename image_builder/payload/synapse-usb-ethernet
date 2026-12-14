@@ -21,11 +21,15 @@ mac_suffix=${digest:0:2}:${digest:2:2}:${digest:4:2}:${digest:6:2}:${digest:8:2}
 
 # A configfs gadget, not the legacy g_ether module: g_ether sends no Microsoft
 # OS descriptors, so Windows binds its RNDIS interface to usbser as a "USB
-# Serial Device (COMx)" and no network adapter appears. Here configuration 1
-# is RNDIS with OS descriptors (Windows installs its inbox RNDIS driver), and
-# configuration 2 is CDC-ECM for hosts that skip RNDIS. Each function is its
-# own network device; 05-synapse-usb-gadget.network configures whichever one
-# the host activates.
+# Serial Device (COMx)" and no network adapter appears.
+# Configuration 1 is CDC-NCM. Windows 11 binds its inbox UsbNcm driver to the
+# NCM class (usbncm.inf: USB\Class_02&SubClass_0d&Prot_00, USB\MS_COMP_WINNCM),
+# and macOS and Linux have built-in NCM drivers. Windows and macOS only ever use
+# configuration 1. Configuration 2 is RNDIS, a fallback for a host that selects
+# it explicitly (Linux: echo 2 > .../bConfigurationValue). CDC-ECM is omitted:
+# every supported host already uses NCM, and Windows has no ECM driver.
+# Each function is its own network device; 05-synapse-usb-gadget.network
+# configures whichever one the host activates.
 modprobe libcomposite
 mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
 gadget=/sys/kernel/config/usb_gadget/synapse
@@ -54,25 +58,29 @@ echo 1 > os_desc/use
 echo 0xcd > os_desc/b_vendor_code
 echo MSFT100 > os_desc/qw_sign
 
-mkdir functions/rndis.usb0
-echo "02:$mac_suffix" > functions/rndis.usb0/dev_addr
-echo "06:$mac_suffix" > functions/rndis.usb0/host_addr
-echo RNDIS > functions/rndis.usb0/os_desc/interface.rndis/compatible_id
-echo 5162001 > functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id
+mkdir functions/ncm.usb0
+echo "02:$mac_suffix" > functions/ncm.usb0/dev_addr
+echo "06:$mac_suffix" > functions/ncm.usb0/host_addr
+# Required, not optional: in a device with more than one configuration,
+# Windows matches the NCM interface to UsbNcm through this compatible ID
+# (MS OS descriptors), as it matched RNDIS before. f_ncm has supported it
+# since before Linux 6.1; without it this fails instead of enumerating an
+# adapter-less device.
+echo WINNCM > functions/ncm.usb0/os_desc/interface.ncm/compatible_id
 mkdir configs/c.1 configs/c.1/strings/0x409
-echo 'RNDIS' > configs/c.1/strings/0x409/configuration
+echo 'CDC NCM' > configs/c.1/strings/0x409/configuration
 echo 500 > configs/c.1/MaxPower
-ln -s functions/rndis.usb0 configs/c.1/
+ln -s functions/ncm.usb0 configs/c.1/
 ln -s configs/c.1 os_desc/
 
-# The ECM function needs its own MACs; flip one bit of the derived suffix.
-ecm_suffix=$(printf '%02x' $(( 0x${digest:0:2} ^ 0x01 )))${mac_suffix:2}
-mkdir functions/ecm.usb0
-echo "02:$ecm_suffix" > functions/ecm.usb0/dev_addr
-echo "06:$ecm_suffix" > functions/ecm.usb0/host_addr
+# The RNDIS function needs its own MACs; flip one bit of the derived suffix.
+rndis_suffix=$(printf '%02x' $(( 0x${digest:0:2} ^ 0x01 )))${mac_suffix:2}
+mkdir functions/rndis.usb0
+echo "02:$rndis_suffix" > functions/rndis.usb0/dev_addr
+echo "06:$rndis_suffix" > functions/rndis.usb0/host_addr
 mkdir configs/c.2 configs/c.2/strings/0x409
-echo 'CDC Ethernet' > configs/c.2/strings/0x409/configuration
+echo 'RNDIS' > configs/c.2/strings/0x409/configuration
 echo 500 > configs/c.2/MaxPower
-ln -s functions/ecm.usb0 configs/c.2/
+ln -s functions/rndis.usb0 configs/c.2/
 
 echo "$udc" > UDC

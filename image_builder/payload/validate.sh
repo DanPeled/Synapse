@@ -33,3 +33,36 @@ test ! -s /etc/machine-id
 test ! -e /var/lib/synapse/identity-initialized
 test -f /home/synapse/Synapse/config/settings.yml
 test -f /etc/armbian-release
+# Default credentials are set, and Armbian's interactive first-login wizard and
+# its root console autologin are gone.
+for account in root synapse; do
+    [[ $(passwd -S "$account" | awk '{print $2}') == P ]] || { echo "No usable password for $account" >&2; exit 1; }
+    # The documented password must be the one installed: hash it with the
+    # stored hash's own settings (libcrypt via Perl handles yescrypt).
+    hash=$(getent shadow "$account" | cut -d: -f2)
+    [[ $(perl -e 'print crypt($ARGV[0], $ARGV[1])' "$account" "$hash") == "$hash" ]] || {
+        echo "Default password for $account is not $account" >&2; exit 1;
+    }
+done
+test ! -e /root/.not_logged_in_yet
+test ! -e /etc/systemd/system/getty@.service.d/override.conf
+test ! -e /etc/systemd/system/getty@tty1.service.d/override.conf
+test ! -e /etc/systemd/system/serial-getty@.service.d/override.conf
+test ! -e /etc/systemd/system/serial-getty@ttyGS0.service.d/override.conf
+# The effective sshd configuration accepts the documented password logins.
+# Host keys are generated per device at first boot, so test with a throwaway key.
+sshd_check=$(mktemp -d)
+ssh-keygen -q -t ed25519 -N '' -f "$sshd_check/key"
+mkdir -p /run/sshd
+sshd_effective=$(sshd -T -h "$sshd_check/key")
+rm -rf -- "$sshd_check"
+grep -qx 'permitrootlogin yes' <<< "$sshd_effective"
+grep -qx 'passwordauthentication yes' <<< "$sshd_effective"
+# Locale and timezone are preset instead of asked for at first login.
+[[ $(cat /etc/default/locale) == LANG=C.UTF-8 ]]
+[[ $(readlink /etc/localtime) == /usr/share/zoneinfo/Etc/UTC ]]
+test -e /etc/localtime
+[[ $(cat /etc/timezone) == Etc/UTC ]]
+# No "cannot set locale" warning, independent of the build host's environment.
+[[ -z $(env -i LANG=C.UTF-8 locale 2>&1 >/dev/null) ]]
+command -v rfkill >/dev/null

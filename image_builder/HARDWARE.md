@@ -1,15 +1,17 @@
 # Appliance networking and board interfaces
 
 This image preinstalls and starts Synapse automatically. Its default dashboard is
-**http://synapse.local:3000**. Complete Armbian's initial account setup and configure
-cameras, pipelines and the team before use. The default hostname is `synapse`;
+**http://synapse.local:3000**. It needs no keyboard or display: log in as
+`root`/`root` or `synapse`/`synapse` (SSH or console), and configure cameras,
+pipelines and the team before use. The default hostname is `synapse`;
 Avahi publishes mDNS and HTTP service discovery on available network interfaces.
 If another device already owns that name, Avahi may use a collision suffix.
 The client computer must support mDNS, and the network must permit multicast.
 
 ## Shared Raspberry Pi image
 
-The artifact is named `synapse-<version>-raspberrypi-armbian-<release>.img.xz`.
+The artifact is named
+`synapse-<version>-raspberrypi-<YYYYMMDD>-<commit>-armbian-<release>.img.xz`.
 Select `raspberrypi` in GitHub Actions. CLI aliases `rpi4b`, `raspberrypi5`, `cm4`
 and `cm5` resolve to the same image target. Armbian still calls the upstream base
 `rpi4b`; that upstream identifier is retained for authenticity and board checks.
@@ -25,7 +27,9 @@ An image cannot add missing USB routing, camera connectors or power circuitry.
 Use the vendor's `rpiboot` procedure to expose eMMC before flashing eMMC models;
 Lite models use the carrier's supported storage. Bootloader/EEPROM updates and
 custom carrier device-tree changes remain separate from flashing this image.
-No firmware is flashed by this builder. Hardware boot/camera testing on each
+No firmware is flashed by this builder, and Armbian's boot-time EEPROM updater
+(`rpi-eeprom-update.service`) is masked so a device never updates its own
+bootloader unattended. Run `sudo rpi-eeprom-update -a` to update it deliberately. Hardware boot/camera testing on each
 module and carrier remains required before describing them as qualified.
 
 ## Ethernet and USB-C
@@ -42,7 +46,7 @@ module and carrier remains required before describing them as qualified.
 | ROCK 5C | Disabled | USB-C is power input; its USB-A OTG port is excluded |
 | Dragon Q6A | Disabled | USB-C is power input; its USB-A OTG port is excluded |
 | Dragon Q8B | Disabled | Both USB controllers are host-only |
-| Cubie A7Z | Disabled | USB-C is host-only (OTG broken); use WiFi 6 or Ethernet |
+| Cubie A5E | Configured | USB-C power/OTG port (MUSB in peripheral mode) |
 
 Only board-side USB-C device connections are supported. A standard host USB-A
 to board USB-C **data** cable is acceptable. USB-A to USB-A gadget connections
@@ -66,11 +70,17 @@ even to a USB device plugged into it. The Raspberry Pi family needs no change,
 because its USB-C port has fixed pull-down resistors and is always a device.
 
 The gadget is a configfs composite device (`1d6b:0104`) built by
-`synapse-usb-ethernet`. Configuration 1 is RNDIS with Microsoft OS descriptors,
-so Windows 10/11 installs its built-in RNDIS driver automatically. Configuration
-2 is CDC-ECM. The legacy `g_ether` module is not used, because it sends no OS
-descriptors and Windows binds it as a "USB Serial Device (COMx)" with no network
-adapter. Device and host MAC addresses and the USB serial number are derived from
+`synapse-usb-ethernet`. Configuration 1 is **CDC-NCM**, which Windows 11
+(inbox `UsbNcm` driver), macOS and Linux all drive without installing anything;
+it carries the Microsoft `WINNCM` compatible ID, which Windows needs to bind
+`UsbNcm` in a multi-configuration device. Windows and macOS only ever select configuration 1.
+Configuration 2 is RNDIS, a fallback for a host that selects it explicitly
+(on Linux, `echo 2 | sudo tee /sys/bus/usb/devices/<port>/bConfigurationValue`).
+CDC-ECM is not offered: every supported host uses NCM, and Windows has no ECM
+driver. Supported hosts are Windows 11 and macOS 15 or later, plus Linux;
+older systems such as Windows 10 are best effort. The legacy `g_ether` module is
+not used, because it sends no OS descriptors and Windows binds it as a "USB
+Serial Device (COMx)" with no network adapter. Device and host MAC addresses and the USB serial number are derived from
 the per-device machine ID, not baked into the image. Each configuration has its
 own kernel `usbN` link. `05-synapse-usb-gadget.network` matches both by driver
 and sorts ahead of netplan's generated files; only the link the host activates
@@ -79,8 +89,8 @@ The coprocessor has **10.12.194.1/28**, and a DHCP server restricted to that lin
 assigns host addresses. Open http://10.12.194.1:3000 if mDNS is unavailable.
 This link does not advertise a default router or DNS server, bridge the robot
 network, or enable Internet sharing. Multiple gadgets using this same subnet
-on one computer require assigning separate subnets. macOS selects configuration
-1 (RNDIS), which it does not support, so it is not a supported USB-C host.
+on one computer require assigning separate subnets; set up one coprocessor at a
+time.
 
 A missing USB device controller is reported in the service journal and does not
 prevent the runtime from starting. A registered UDC and valid DTB are structural
@@ -138,7 +148,7 @@ through the GPIO character-device interface.
 | ROCK 5C | 19, 21, 23, 24; SPI4 M2 CS0 | 8, 10; UART2 M0, normally `/dev/ttyS2` | 13; hardware PWM14 M1 |
 | Dragon Q6A | 19, 21, 23, 24; SPI12 CS0 | 8, 10; UART5, normally `/dev/ttyMSM0` | 5; **software PWM** using GPIO25 |
 | Dragon Q8B | 19, 21, 23, 24; SPI20 CS0 | 8, 10; UART17, normally `/dev/ttyMSM0` | 5; **software PWM** using GPIO42 |
-| Cubie A7Z | 19, 21, 23, 24; SPI1 (enabled in the base tree) | 7, 11; UART2 | 36; hardware PWM0 on PB4 |
+| Cubie A5E | 19, 21, 23, 24; SPI1 CS0 (PB11-PB14) | 8, 10; UART0, `/dev/ttyS0` | None (no PWM controller in the mainline tree) |
 
 Q6A and Q8B have no hardware PWM signal in Radxa's published 40-pin mux table. Their
 shipped kernels provide the upstream `pwm-gpio` driver, which this image exposes on
@@ -185,18 +195,25 @@ the compiled `synapse-q8b-spi` overlay enables it with the `qup_spi20_data_clk` 
 via GRUB and masks `serial-getty@ttyMSM0.service`. Both USB controllers are
 host-only, so USB-C gadget networking is unavailable on this board.
 
-### Cubie A7Z
+### Cubie A5E
 
-The Cubie A7Z has no recommended Armbian image, so its build opts into the
-community (`csc`) trixie vendor image (`allow_community` in `boards.json`); it is
-still checksum- and signature-verified. The board uses an MBR partition table.
-SPI1 on header pins 19/21/23/24 is already enabled with `spidev` in the base
-device tree, so no SPI overlay is needed. UART2 (header pins 7/11) and PWM0
-(pin 36) are enabled with the official `sun60i-a733-uart2` and
-`sun60i-a733-pwm0` overlays through `overlays=` in `/boot/armbianEnv.txt`. The
-console stays on UART0 (`/dev/ttyS0`, pins 8/10). The USB-C port is host-only
-(OTG is broken upstream), so USB-C gadget networking is unavailable; the board
-networks over its WiFi 6.
+The Cubie A5E (Allwinner A527) has no recommended Armbian image, so its build
+opts into Armbian's community (`csc`) trixie image with the mainline `current`
+kernel (`allow_community` and `"branch": "current"` in `boards.json`); it is
+still checksum- and signature-verified. Armbian ships no overlays for this SoC
+family, so the compiled `synapse-a5e-spi` overlay adds a pin group for PB11-PB14
+(SPI1 CS0/CLK/MOSI/MISO, pin function 4 in Allwinner's sun55iw3 pin table) and
+enables SPI1 with the userspace SPI child. It is installed in
+`/boot/overlay-user` and listed in `user_overlays=` in `/boot/armbianEnv.txt`,
+which Armbian's U-Boot script applies at every boot, including after kernel
+upgrades. Header pins 8/10 are UART0 (`/dev/ttyS0`), the board's serial console:
+the image sets `console=none` and `extraargs=console=tty1` so the kernel console
+stays on the display, and masks `serial-getty@ttyS0.service`. U-Boot still
+prints its boot log on these pins before Linux starts. The header pins can mux
+PWM0, but Armbian's mainline A527 device tree has no PWM controller node and the
+kernel has no `pwm-gpio` driver, so no header PWM is provided. The USB-C port is
+the power input and the MUSB OTG controller, already in peripheral mode, so it
+carries the USB-C Ethernet gadget.
 
 Header I2C is **not enabled by Synapse**. Existing internal I2C controllers for
 power management, displays and other board functions are preserved. On Q6A,
@@ -207,10 +224,16 @@ are not interchangeable solely because headers have a similar physical layout.
 The `synapse` account belongs to `gpio`, `spi` and `dialout`. Narrow udev rules
 grant group access to GPIO chips, SPI devices and exported PWM controls; devices
 are not made world-writable. Header UART login consoles are disabled on Raspberry
-Pi, the Q6A/Q8B (`ttyMSM0`) and the ROCK 5B/5C (`ttyS2`). The separate Orange Pi
+Pi, the Q6A/Q8B (`ttyMSM0`), the ROCK 5B/5C (`ttyS2`) and the Cubie A5E (`ttyS0`). The separate Orange Pi
 debug console is retained. Raspberry Pi
 Bluetooth serial attachment and analogue audio are disabled to free its UART and
 PWM resources. Camera auto-detection and the Pi 5 cooling-fan controller are retained.
+Wi-Fi and Bluetooth are soft-blocked (`rfkill`) on every board as each radio
+appears, because FRC robots may carry no wireless device besides the robot
+radio. Nothing is removed: `sudo rfkill unblock wifi` turns Wi-Fi back on until
+the next boot, and deleting `/etc/udev/rules.d/61-synapse-radios-off.rules` stops
+the block at boot. `systemd-rfkill` is masked so a saved unblocked state is never
+restored on its own.
 
 The image includes `gpiod` tools and official `python-periphery` 2.5.0 in the
 runtime virtual environment, exposing `GPIO`, `SPI`, `PWM` and `Serial` APIs.
@@ -273,12 +296,13 @@ Official sources used:
   and the `radxa/kernel` `linux-7.0.11` branch
   ([`sc8280xp-radxa-dragon-q8b.dts`](https://github.com/radxa/kernel/blob/linux-7.0.11/arch/arm64/boot/dts/qcom/sc8280xp-radxa-dragon-q8b.dts),
   `qup_spi20_*`/`qup_uart17_*` pinctrl groups).
-- [Radxa Cubie A7Z documentation](https://docs.radxa.com/en/cubie/a7z),
-  [header pin table](https://github.com/radxa-docs/docs/blob/main/docs/cubie/a7z/hardware-use/pin-gpio.md),
-  the [`cubie-a7z.csc` board definition](https://github.com/armbian/build/blob/main/config/boards/cubie-a7z.csc),
-  the [`sun60iw2` family](https://github.com/armbian/build/blob/main/config/sources/families/sun60iw2.conf)
-  and its [`0005-cubie-a7z-add-device-tree.patch`](https://github.com/armbian/build/blob/main/patch/kernel/archive/sun60iw2-opi-vendor/0005-cubie-a7z-add-device-tree.patch)
-  (`sun60i-a733-uart2`/`sun60i-a733-pwm0` overlays, MBR partition table).
+- [Radxa Cubie A5E documentation](https://docs.radxa.com/en/cubie/a5e),
+  [header pin table](https://docs.radxa.com/en/cubie/a5e/hardware-use/pin-gpio),
+  the [Armbian board page](https://armbian.com/boards/radxa-cubie-a5e) and
+  [`radxa-cubie-a5e.csc` board definition](https://github.com/armbian/build/blob/main/config/boards/radxa-cubie-a5e.csc),
+  and Allwinner's [sun55iw3 pin function table](https://github.com/radxa/allwinner-bsp/blob/2045a3ca2a01f088c0314dc924bda59d154e363e/drivers/pinctrl/pinctrl-sun55iw3.c)
+  (SPI1 on PB11-PB14, function 4). The signed community image's
+  `sun55i-a527-cubie-a5e.dtb`, kernel configuration and `boot.scr` were inspected.
 - [Linux userspace SPI driver binding](https://github.com/torvalds/linux/blob/master/Documentation/spi/spidev.rst),
   [systemd network configuration](https://www.freedesktop.org/software/systemd/man/latest/systemd.network.html),
   [Netplan configuration](https://netplan.readthedocs.io/en/stable/netplan-yaml/),

@@ -10,5 +10,5 @@
   "rock-5b": {"name": "Radxa ROCK 5B", "armbian_board": "rock-5b"},
   "rock-5c": {"name": "Radxa ROCK 5C", "armbian_board": "rock-5c", "branch": "vendor"},
   "radxa-dragon-q8b": {"name": "Radxa Dragon Q8B", "armbian_board": "radxa-dragon-q8b"},
-  "cubie-a7z": {"name": "Radxa Cubie A7Z", "armbian_board": "cubie-a7z", "allow_community": true}
+  "cubie-a5e": {"name": "Radxa Cubie A5E", "armbian_board": "radxa-cubie-a5e", "branch": "current", "allow_community": true}
 }

@@ -17,7 +17,7 @@ before Armbian's recommendation chooses the kernel branch within that release.
 | `orangepi5-plus` | Orange Pi 5 Plus | `orangepi5-plus` |
 | `rock-5b` | Radxa ROCK 5B | `rock-5b` |
 | `rock-5c` | Radxa ROCK 5C | `rock-5c` (vendor kernel) |
-| `cubie-a7z` | Radxa Cubie A7Z | `cubie-a7z`, community (csc) build opted in via `allow_community` |
+| `cubie-a5e` | Radxa Cubie A5E | `radxa-cubie-a5e`, community (csc) mainline `current` build opted in via `allow_community` |
 
 Boards with no recommended (`conf`) image may set `allow_community: true` in
 `boards.json` to accept Armbian's **community (`csc`)** minimal build instead.
@@ -54,7 +54,10 @@ Pi 4, Pi 5, CM4 and CM5 share the generically named `raspberrypi` artifact.
 Armbian still identifies its shared base as `rpi4b`. The builder checks for all
 four models' firmware trees; carrier-specific boot and camera validation remain necessary. Each
 `.img.xz` is uploaded unzipped, as its own artifact, so the download can be given
-straight to Raspberry Pi Imager, Etcher or `xz -dc | dd`. The `.sha256` and
+straight to Raspberry Pi Imager, Etcher or `xz -dc | dd`. Its name identifies the
+build: `synapse-<version>-<target>-<YYYYMMDD>-<commit>-armbian-<release>.img.xz`,
+with the UTC build date and the builder's short commit (`-dirty` is appended to
+the commit for a build from uncommitted changes). The `.sha256` and
 `.json` files are in a separate `synapse-<board>-metadata` artifact. A zipped
 image must never be flashed as-is: flashing tools unwrap only one layer, write
 compressed data, and the board's bootloader then finds no partition table.
@@ -137,11 +140,21 @@ The default hostname is `synapse`, and the runtime serves its static UI at
 for its WebSocket, TCP 8080 for its file server and UDP device discovery; consult
 the runtime configuration before placing the device on a restricted network.
 
-Armbian's first-login flow and DHCP configuration are retained. No shared Synapse
-password, SSH private key or build-host machine ID is shipped. Complete Armbian's
-first login using a console or its documented SSH provisioning process, then
-set a password for `synapse` with `sudo passwd synapse` if using the current
-password-based deployment client. Use a development installation that includes
+The image ships **known default credentials**, `root`/`root` and
+`synapse`/`synapse`, like the roboRIO and other FRC coprocessor images, so no
+keyboard or display is needed: Armbian's interactive first-login wizard and its
+root console autologin are removed. SSH accepts both accounts. A coprocessor is
+meant for a robot network, a team's workshop LAN or a direct cable, not the
+Internet; change the passwords with `passwd` if it will be reachable from a
+network you do not control. No SSH host key or machine ID is shipped: each
+flashed card generates its own on first boot. The locale (`C.UTF-8`) and
+timezone (UTC) are preset, so no setup prompt appears.
+
+The device clock is UTC and is a placeholder, not the real time: a robot or
+workshop network has no time source, so nothing sets it, and most boards have
+no battery-backed clock fitted. `fake-hwclock` only resumes the last saved time
+after a reboot. Armbian's `systemd-timesyncd` corrects it only if the device can
+reach an Internet NTP server. Use a development installation that includes
 this builder's image-service detection. Older clients try to recreate the service
 and require administrator privileges. The service account is not a general sudo
 administrator. Limited sudo permissions cover the runtime's
@@ -166,7 +179,18 @@ tables stay MBR; only GPT images have their backup header moved. After the
 shrink, free blocks are discarded with `fstrim` so deleted build files do not
 bloat the compressed image. It does not flash
 SPI, alter EEPROM/UEFI firmware, apply PhotonVision-specific optimizations, force
-CPU affinity or install NPU SDKs. Board-specific UART/PWM provisioning frees the
+CPU affinity or install NPU SDKs. On Raspberry Pi, Armbian's boot-time bootloader
+EEPROM updater (`rpi-eeprom-update.service`) is masked, so a device never
+flashes its own EEPROM unattended; update it deliberately with
+`sudo rpi-eeprom-update -a` or Raspberry Pi Imager.
+
+Wi-Fi and Bluetooth are soft-blocked at boot on every board, because FRC robots
+may carry no wireless device besides the robot radio. Drivers and firmware stay
+installed: `sudo rfkill unblock wifi` (or `bluetooth`) turns a radio back on
+until the next boot, and deleting `/etc/udev/rules.d/61-synapse-radios-off.rules`
+stops the block at boot. `systemd-rfkill` is masked so a radio never comes back
+on by itself after a reboot. Root stays ext4 with Armbian's RAM logging and boot-time filesystem repair;
+it is not read-only, so abrupt robot power-offs are recovered at the next boot. Board-specific UART/PWM provisioning frees the
 Raspberry Pi Bluetooth UART and analogue-audio PWM resources; see the hardware notes.
 Q6A boot media and UFS conversion still require the board vendor's instructions.
 Do not attach multiple clones with identical partition identifiers at once.
@@ -224,7 +248,7 @@ handshake and file-server HTTP endpoint before stopping the test process. It
 cannot prove that an
 image boots, USB/CSI cameras work, thermal limits are safe or storage expands on
 real hardware. Before releasing a board image, boot it on that board and check
-first login, unique SSH keys/machine ID, DHCP/mDNS, the runtime UI, an actual USB
+the default logins, unique SSH keys/machine ID, DHCP/mDNS, the runtime UI, an actual USB
 camera, NetworkTables, deployment/restart, reboot and full storage expansion.
 CSI support and hardware acceleration are not implied by an ARM64 image build.
 
@@ -243,7 +267,7 @@ CSI support and hardware acceleration are not implied by an ARM64 image build.
   [Orange Pi 5 Plus](https://armbian.com/boards/orangepi5-plus),
   [ROCK 5B](https://armbian.com/boards/rock-5b),
   [ROCK 5C](https://armbian.com/boards/rock-5c),
-  [Cubie A7Z](https://armbian.com/boards/cubie-a7z).
+  [Cubie A5E](https://armbian.com/boards/radxa-cubie-a5e).
 - [Armbian inventory generator](https://github.com/armbian/armbian.github.io/blob/main/scripts/generate-armbian-images-json.sh),
   [Pi 5 artifact reuse](https://github.com/armbian/armbian.github.io/blob/main/release-targets/reusable.yml),
   and [official board definitions](https://github.com/armbian/build/tree/main/config/boards).

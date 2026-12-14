@@ -508,6 +508,7 @@ def prepare(
                 ["git", "-C", str(HERE), "status", "--porcelain"], text=True
             ).strip()
         ),
+        "build_date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
     }
     (payload / "image-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
     sums = [f"{wheel_info['sha256']}  {wheel.name}\n"]
@@ -520,6 +521,20 @@ def prepare(
         sums.append(f"{entry['sha256']}  wheelhouse/{entry['filename']}\n")
     (payload / "SHA256SUMS").write_text("".join(sums))
     return base, metadata
+
+
+def output_filename(metadata: dict) -> str:
+    """Name an image by Synapse version, target, build date and builder commit.
+
+    The date and commit identify exactly which build is on a card; "-dirty"
+    marks an image built from uncommitted changes.
+    """
+    date = metadata["build_date"].replace("-", "")
+    commit = metadata["builder_commit"][:7] + ("-dirty" if metadata["builder_dirty"] else "")
+    return (
+        f"synapse-{metadata['wheel']['version']}-{metadata['image_target']}"
+        f"-{date}-{commit}-armbian-{metadata['base']['armbian_version']}.img.xz"
+    )
 
 
 def main(argv=None) -> int:
@@ -587,7 +602,7 @@ def main(argv=None) -> int:
             )
             output = args.output_dir.resolve()
             output.mkdir(parents=True, exist_ok=True)
-            filename = f"synapse-{metadata['wheel']['version']}-{metadata['image_target']}-armbian-{metadata['base']['armbian_version']}.img.xz"
+            filename = output_filename(metadata)
             destination = output / filename
             if destination.exists():
                 raise BuildError(f"Refusing to overwrite {destination}")
