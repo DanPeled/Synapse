@@ -1,6 +1,6 @@
 # eMudhra trust-store response
 
-Reviewed 2026-11-04. This response follows official Certifi, Bun, Mozilla-derived
+Reviewed 2026-12-14. This response follows official Certifi, Bun, Mozilla-derived
 Temurin and Google sources. It addresses certificate trust in the image builder,
 generated Linux images and repository CI. It is not a general dependency audit.
 
@@ -9,8 +9,8 @@ generated Linux images and repository CI. It is not a general dependency audit.
 | Component | Selected update or check |
 | --- | --- |
 | Bun | Official 1.4.5, with its actual embedded roots audited before dependency installation |
-| Python certificates | Certifi 2026.10.23, newer than the fixed 2026.10.18 release; runtime dependency minimum enforced |
-| pip | Official 26.3, including an audit of its separate vendored Certifi bundle |
+| Python certificates | Certifi 2026.11.20, newer than the fixed 2026.10.18 release; runtime dependency minimum enforced |
+| pip | Official 26.3.1, including an audit of its separate vendored Certifi bundle |
 | Java CI | Latest available Temurin 17 patch via `check-latest`; official 17.0.21+9 public trust store independently checked |
 | Browser CI | Google's current stable Chrome for Testing, resolved from its official manifest on each run |
 | Image system TLS | Upgrade installed CA, OpenSSL, GnuTLS, NSS, curl, Git and Chromium packages from the base image's signed distro repositories; audit the resulting CA bundle |
@@ -81,7 +81,7 @@ through this manifest. It is not equivalent to Armbian's detached-signature chec
 Regression tests exercise known affected public root fixtures, preservation of
 unrelated roots, required hostname/certificate verification, pip bootstrap,
 browser URL restrictions and archive traversal rejection. Actual Bun 1.4.5,
-Certifi 2026.10.23 and pip 26.3 bundles passed inspection. The checksum-verified
+Certifi 2026.11.20 and pip 26.3.1 bundles passed inspection. The checksum-verified
 official Temurin 17.0.21+9 archive's public `cacerts` passed inspection. A root
 container integration check confirmed that a seeded affected custom root is
 quarantined and an unrelated custom root is retained.
@@ -105,7 +105,7 @@ Rebuild and reflash old images; source changes do not update deployed devices.
 ## Official references
 
 - [Certifi security advisory, fixed in 2026.10.18](https://github.com/certifi/python-certifi/security/advisories/GHSA-6q48-6c7w-9gw2)
-- [Certifi official package 2026.10.23](https://pypi.org/project/certifi/2026.10.23/)
+- [Certifi official package 2026.11.20](https://pypi.org/project/certifi/2026.11.20/)
 - [Certifi maintainer follow-up](https://github.com/certifi/python-certifi/issues/439)
 - [Bun affected-root issue](https://github.com/oven-sh/bun/issues/46526)
 - [Bun 1.4.5 release](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5)
