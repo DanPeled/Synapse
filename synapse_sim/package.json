@@ -62,7 +62,7 @@
     "simple-dropzone": "^0.8.3",
     "sonner": "^1.7.1",
     "tailwind-merge": "^3.3.1",
-    "three": "^0.183.2",
+    "three": "^0.187.0",
     "vaul": "^1.1.2",
     "zod": "^4.6.7"
   },
