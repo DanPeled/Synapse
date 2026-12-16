@@ -132,17 +132,18 @@ jobs:
           swap-storage: true
 
       # Armbian forces NEEDS_BINFMT=yes for image builds and verifies it with
-      # `arch-test <arch>`. Its own update-binfmts calls cannot register
-      # interpreters from inside the build container, so register them on the
-      # runner host first. Without this, every cross-arch Armbian job fails at
-      # "arch-test: not supported on this machine/kernel".
+      # `arch-test <arch>`. When building on x86 runners we register handlers on
+      # the host first; native ARM runners can skip this slow emulation path.
       - name: Set up QEMU binfmt handlers
-        if: matrix.platform != 'overlay'
+        if: matrix.qemu
         uses: docker/setup-qemu-action@v3
 
       - name: Install host build dependencies
         if: matrix.setup != ''
         run: bash "synapse_imager/${{ matrix.setup }}"
+
+      - name: Show target architecture
+        run: uname -m
 
       - uses: actions/download-artifact@v4
         with:

@@ -212,6 +212,7 @@ def testPlatformMatrixIncludesEveryRegistryTarget() -> None:
         assert entry["runner"]
         assert entry["timeout"] > 0
         assert isinstance(entry["free_disk"], bool)
+        assert isinstance(entry["qemu"], bool)
         assert entry["artifact"]
         assert isinstance(entry["setup"], str)
 
@@ -329,4 +330,6 @@ def testReleaseWorkflowRegistersQemuForCrossArchBuilds() -> None:
     ]
 
     assert len(qemuSteps) == 1
-    assert qemuSteps[0]["if"] == "matrix.platform != 'overlay'"
+    # Native ARM runners build Armbian images without QEMU; x86/QEMU targets
+    # (e.g. Raspberry Pi pi-gen) opt in via matrix.qemu.
+    assert qemuSteps[0]["if"] == "matrix.qemu"

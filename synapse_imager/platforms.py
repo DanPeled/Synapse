@@ -31,6 +31,7 @@ ENV_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DEFAULT_RUNNER = "ubuntu-24.04"
 DEFAULT_TIMEOUT = 360
 DEFAULT_FREE_DISK = True
+DEFAULT_QEMU = True
 
 PLATFORM_KEYS = {
     "name",
@@ -39,6 +40,7 @@ PLATFORM_KEYS = {
     "runner",
     "timeout",
     "free_disk",
+    "qemu",
     "artifact",
 }
 TARGET_KEYS = {
@@ -47,6 +49,7 @@ TARGET_KEYS = {
     "runner",
     "timeout",
     "free_disk",
+    "qemu",
     "artifact",
 }
 
@@ -62,6 +65,7 @@ class Defaults:
     runner: str
     timeout: int
     freeDisk: bool
+    qemu: bool
 
 
 @dataclass(frozen=True)
@@ -75,6 +79,7 @@ class Target:
     runner: str
     timeout: int
     freeDisk: bool
+    qemu: bool
     artifact: str
 
 
@@ -89,6 +94,7 @@ class Platform:
     runner: str
     timeout: int
     freeDisk: bool
+    qemu: bool
     artifact: str
     env: dict[str, str]
     targets: list[Target] = field(default_factory=list)
@@ -105,6 +111,7 @@ class _TargetSpec:
     runner: str
     timeout: int
     freeDisk: bool
+    qemu: bool
     artifact: str
 
 
@@ -240,11 +247,12 @@ def _parseDefaults(
             runner=DEFAULT_RUNNER,
             timeout=DEFAULT_TIMEOUT,
             freeDisk=DEFAULT_FREE_DISK,
+            qemu=DEFAULT_QEMU,
         )
 
     section = parser["defaults"]
     for key in section:
-        if key not in {"runner", "timeout", "free_disk"}:
+        if key not in {"runner", "timeout", "free_disk", "qemu"}:
             raise RegistryError(f"[defaults] has unknown key {key!r}")
 
     return Defaults(
@@ -253,6 +261,7 @@ def _parseDefaults(
         freeDisk=_optionalBool(
             section, "free_disk", DEFAULT_FREE_DISK, "defaults"
         ),
+        qemu=_optionalBool(section, "qemu", DEFAULT_QEMU, "defaults"),
     )
 
 
@@ -304,6 +313,7 @@ def loadRegistry(path: Path = REGISTRY_PATH) -> list[Platform]:
                 freeDisk=_optionalBool(
                     section, "free_disk", defaults.freeDisk, context
                 ),
+                qemu=_optionalBool(section, "qemu", defaults.qemu, context),
                 artifact=section.get("artifact", "").strip(),
                 env=_envFrom(section, context),
             )
@@ -343,6 +353,7 @@ def loadRegistry(path: Path = REGISTRY_PATH) -> list[Platform]:
                 freeDisk=_optionalBool(
                     section, "free_disk", platform.freeDisk, context
                 ),
+                qemu=_optionalBool(section, "qemu", platform.qemu, context),
                 artifact=section.get("artifact", "").strip(),
             )
         )
@@ -359,6 +370,7 @@ def loadRegistry(path: Path = REGISTRY_PATH) -> list[Platform]:
                 runner=spec.runner,
                 timeout=spec.timeout,
                 freeDisk=spec.freeDisk,
+                qemu=spec.qemu,
                 artifact=_resolveArtifact(
                     platformArtifact=platform.artifact,
                     platformId=platform.id,
@@ -481,6 +493,7 @@ def commandMatrix(platforms: list[Platform], selection: str, pretty: bool) -> in
             "runner": target.runner,
             "timeout": target.timeout,
             "free_disk": target.freeDisk,
+            "qemu": target.qemu,
             "setup": platform.setup,
             "artifact": target.artifact,
         }

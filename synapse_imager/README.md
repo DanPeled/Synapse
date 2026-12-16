@@ -79,6 +79,10 @@ To disable installation of the gadget service, pass `--no-usb-gadget` to
 
 ## Platform registry
 
+Armbian SBC images build natively on GitHub ARM runners (`ubuntu-24.04-arm`) to
+avoid slow x86/QEMU emulation. Raspberry Pi OS still uses pi-gen's Docker/QEMU
+path on x86 runners, and overlay targets build on `ubuntu-latest`.
+
 `synapse_imager/platforms.ini` is the single place to add a board. Each
 `[target.<id>]` section becomes one entry in the release workflow matrix, so
 adding a board does not require editing the workflow.
@@ -165,13 +169,15 @@ Platform keys:
 | `builder` | Build script relative to `synapse_imager/` (required) |
 | `setup` | Optional host setup script relative to `synapse_imager/` |
 | `runner` | GitHub Actions runner label (default `ubuntu-24.04`) |
+| `qemu` | Register QEMU binfmt handlers before build (default `true`; set `false` for native ARM runners) |
 | `timeout` | Job timeout in minutes (default `360`) |
 | `free_disk` | Free runner disk space first (default `true`) |
+| `qemu` | Register QEMU binfmt handlers before build (default `true`) |
 | `artifact` | Artifact name (default `synapse-<target>`) |
 | `env.<NAME>` | Environment default for every target on the platform |
 
 Target keys are `platform`, `name`, `env.<NAME>`, and optional `runner`,
-`timeout`, `free_disk`, and `artifact` overrides.
+`timeout`, `free_disk`, `qemu`, and `artifact` overrides.
 
 The registry is validated by `platforms.py validate`. It rejects unknown keys,
 duplicate sections, missing builders, targets without a platform, and duplicate
