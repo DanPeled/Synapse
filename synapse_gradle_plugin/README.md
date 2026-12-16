@@ -23,7 +23,7 @@ pluginManagement {
     resolutionStrategy {
         eachPlugin {
             if (requested.id.id == "synapse.plugin") {
-                useModule("com.github.DanPeled.Synapse:plugin:synapse-gradle-plugin-2027.0.0a1")
+                useModule("com.github.DanPeled.Synapse:plugin:synapse-gradle-plugin-2027.0.0a2")
             }
         }
     }
@@ -47,7 +47,7 @@ pluginManagement {
     resolutionStrategy {
         eachPlugin {
             if (requested.id.id == "synapse.plugin") {
-                useVersion("2027.0.0a1")
+                useVersion("2027.0.0a2")
             }
         }
     }

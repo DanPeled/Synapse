@@ -9,4 +9,4 @@ from typing import Final
 
 WPILIB_VERSION: Final[str] = "2027.0.0a6"
 WPILIB_YEAR: Final[str] = "2027"
-SYNAPSE_VERSION: Final[str] = "2027.0.0a1"
+SYNAPSE_VERSION: Final[str] = "2027.0.0a2"
