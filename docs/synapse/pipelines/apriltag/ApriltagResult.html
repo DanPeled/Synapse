@@ -61,6 +61,7 @@ loadScripts(document, 'script');</script>
 <ol class="toc-list">
 <li><a href="#tags" tabindex="0">tags</a></li>
 <li><a href="#cameraEstimate_fieldSpace" tabindex="0">cameraEstimate_fieldSpace</a></li>
+<li><a href="#target" tabindex="0">target</a></li>
 <li><a href="#reprojectionError" tabindex="0">reprojectionError</a></li>
 </ol>
 </li>
@@ -119,6 +120,11 @@ loadScripts(document, 'script');</script>
 <div class="col-second even-row-color"><code><a href="#tags" class="member-name-link">tags</a></code></div>
 <div class="col-last even-row-color">
 <div class="block">The detected AprilTags.</div>
+</div>
+<div class="col-first odd-row-color"><code><a href="ApriltagDetection.html" title="class in synapse.pipelines.apriltag">ApriltagDetection</a></code></div>
+<div class="col-second odd-row-color"><code><a href="#target" class="member-name-link">target</a></code></div>
+<div class="col-last odd-row-color">
+<div class="block">The selected target AprilTag, or null when no target is selected.</div>
 </div>
 </div>
 </section>
@@ -192,6 +198,15 @@ loadScripts(document, 'script');</script>
 <div class="horizontal-scroll">
 <div class="member-signature"><span class="modifiers">public</span>&nbsp;<span class="return-type">double[]</span>&nbsp;<span class="element-name">cameraEstimate_fieldSpace</span></div>
 <div class="block">The camera pose as [x, y, z, roll, pitch, yaw] in degrees, or null when unavailable.</div>
+</div>
+</section>
+</li>
+<li>
+<section class="detail" id="target">
+<h3>target</h3>
+<div class="horizontal-scroll">
+<div class="member-signature"><span class="modifiers">public</span>&nbsp;<span class="return-type"><a href="ApriltagDetection.html" title="class in synapse.pipelines.apriltag">ApriltagDetection</a></span>&nbsp;<span class="element-name">target</span></div>
+<div class="block">The selected target AprilTag, or null when no target is selected.</div>
 </div>
 </section>
 </li>
