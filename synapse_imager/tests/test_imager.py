@@ -138,6 +138,8 @@ def testArmbianBuildUsesPrebuiltImageInsteadOfSourceCompile() -> None:
 
     assert "dl.armbian.com" in text
     assert "BASE_IMAGE_BOARD" in text
+    assert "SYNAPSE_PYTHON" in text
+    assert "uv python install 3.11" in text
     assert "provision.sh" in text
     assert "compile.sh" not in text
 

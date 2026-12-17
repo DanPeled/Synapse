@@ -176,6 +176,18 @@ chroot "${MOUNT_DIR}" /usr/bin/env TARGET_USER="${TARGET_USER}" TARGET_PASSWORD=
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 getent group sudo >/dev/null 2>&1 || groupadd sudo
+# Prebuilt Armbian trixie ships Python 3.13, but the release wheel pins a
+# NumPy version with wheels only through cp311. Provision with a managed
+# Python 3.11 so pip uses prebuilt wheels instead of compiling from source.
+if ! command -v curl >/dev/null 2>&1; then
+  apt-get update
+  apt-get install -y curl ca-certificates
+fi
+export UV_PYTHON_INSTALL_DIR=/opt/synapse-python
+curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR=/opt/synapse-uv sh
+/opt/synapse-uv/uv python install 3.11
+PYTHON_BIN="$(/opt/synapse-uv/uv python find 3.11)"
+export SYNAPSE_PYTHON="${PYTHON_BIN}"
 if ! id "$TARGET_USER" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash "$TARGET_USER"
 fi
