@@ -142,8 +142,26 @@ jobs:
         if: matrix.setup != ''
         run: bash "synapse_imager/${{ matrix.setup }}"
 
+      - name: Install image customization tools
+        if: matrix.platform != 'overlay'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xz-utils cloud-guest-utils e2fsprogs fdisk util-linux curl
+          if [ "${{ matrix.qemu }}" = "true" ]; then
+            sudo apt-get install -y qemu-user-static binfmt-support
+          fi
+
       - name: Show target architecture
         run: uname -m
+
+      - name: Cache prebuilt base image
+        if: matrix.platform != 'overlay'
+        uses: actions/cache@v4
+        with:
+          path: .image-build/base-images
+          key: image-base-${{ matrix.target }}-${{ hashFiles('synapse_imager/*/build.sh') }}
+          restore-keys: |
+            image-base-${{ matrix.target }}-
 
       - uses: actions/download-artifact@v4
         with:
@@ -154,6 +172,7 @@ jobs:
         env:
           SYNAPSE_VERSION: ${{ needs.prepare.outputs.version }}
           OUT_DIR: ${{ github.workspace }}/out
+          BASE_CACHE_DIR: ${{ github.workspace }}/.image-build/base-images
         run: |
           wheel="$(ls -1 dist/*.whl | head -n 1)"
           SYNAPSE_WHEEL="$wheel" python3 synapse_imager/platforms.py build "${{ matrix.target }}"

@@ -133,11 +133,24 @@ def testProvisionScriptInstallsRuntimeAndService() -> None:
     assert "3, 11" in text
 
 
-def testArmbianBuildForwardsKernelFlagsToCompileSh() -> None:
+def testArmbianBuildUsesPrebuiltImageInsteadOfSourceCompile() -> None:
     text = (IMAGER_DIR / "armbian/build.sh").read_text()
 
-    assert 'compile_args+=("KERNEL_EXTRA_CFLAGS=${KERNEL_EXTRA_CFLAGS}")' in text
-    assert './compile.sh build "${compile_args[@]}"' in text
+    assert "dl.armbian.com" in text
+    assert "BASE_IMAGE_BOARD" in text
+    assert "provision.sh" in text
+    assert "compile.sh" not in text
+
+
+def testImageBuildersCacheCompressedBaseImages() -> None:
+    builders = (
+        IMAGER_DIR / "armbian/build.sh",
+        IMAGER_DIR / "raspberrypi/build.sh",
+    )
+    for builder in builders:
+        text = builder.read_text()
+        assert "BASE_CACHE_DIR" in text
+        assert 'BASE_PATH="${BASE_CACHE_DIR}/${BASE_NAME}"' in text
 
 
 def testBuildersStageWheelWithReleaseFilename() -> None:
@@ -217,6 +230,19 @@ def testPlatformMatrixIncludesEveryRegistryTarget() -> None:
         assert isinstance(entry["setup"], str)
 
 
+def testPrebuiltImageTargetsUseNativeArmRunners() -> None:
+    result = runPlatforms("matrix")
+
+    assert result.returncode == 0, result.stderr
+    matrix = json.loads(result.stdout)
+    prebuilt = [e for e in matrix if e["platform"] != "overlay"]
+    assert prebuilt
+    for entry in prebuilt:
+        assert entry["runner"] == "ubuntu-24.04-arm"
+        assert entry["qemu"] is False
+        assert entry["setup"] == ""
+
+
 def testPlatformMatrixFiltersByPlatform() -> None:
     result = runPlatforms("matrix", "--targets", "armbian")
 
@@ -251,8 +277,8 @@ def testPlatformBuildDryRunUsesRegistryDefaults() -> None:
     assert plan["builder"] == "armbian/build.sh"
     assert plan["command"] == ["bash", "armbian/build.sh"]
     assert plan["env"]["BOARD"] == "orangepi5"
-    assert plan["env"]["PREFER_DOCKER"] == "yes"
-    assert plan["env"]["KERNEL_EXTRA_CFLAGS"] == "-Wno-incompatible-pointer-types"
+    assert plan["env"]["RELEASE"] == "trixie"
+    assert plan["env"]["BRANCH"] == "current"
     assert plan["env"]["SYNAPSE_PLATFORM"] == "armbian"
     assert plan["env"]["SYNAPSE_TARGET"] == "orangepi5"
 
@@ -330,6 +356,6 @@ def testReleaseWorkflowRegistersQemuForCrossArchBuilds() -> None:
     ]
 
     assert len(qemuSteps) == 1
-    # Native ARM runners build Armbian images without QEMU; x86/QEMU targets
-    # (e.g. Raspberry Pi pi-gen) opt in via matrix.qemu.
+    # Image targets use native ARM runners and prebuilt bases; the QEMU step
+    # remains available for any future x86 cross-arch target that opts in.
     assert qemuSteps[0]["if"] == "matrix.qemu"
