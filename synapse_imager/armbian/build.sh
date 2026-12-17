@@ -115,7 +115,10 @@ case "${BASE_PATH}" in
   *) echo "Unsupported image format: ${BASE_PATH}" >&2; exit 1 ;;
 esac
 
-truncate -s +2048M "${RAW_IMAGE}"
+# The prebuilt minimal rootfs is small, but Synapse's apt packages and wheels
+# need several extra gigabytes. The added space is sparse until written and
+# compresses back down in the final xz image.
+truncate -s +6144M "${RAW_IMAGE}"
 
 LOOPDEV=""
 MOUNT_DIR="${WORK_DIR}/mnt"
