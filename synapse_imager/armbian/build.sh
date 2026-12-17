@@ -151,7 +151,10 @@ if [[ "$(uname -m)" != "aarch64" && "$(uname -m)" != "arm64" ]]; then
   fi
 fi
 
-if [[ -f /etc/resolv.conf ]]; then cp /etc/resolv.conf "${MOUNT_DIR}/etc/resolv.conf" || true; fi
+# Prebuilt images often ship resolv.conf as a symlink into /run, which is
+# empty in a chroot. Write a real file so apt/pip can resolve mirrors.
+rm -f "${MOUNT_DIR}/etc/resolv.conf"
+printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "${MOUNT_DIR}/etc/resolv.conf"
 mount --bind /dev "${MOUNT_DIR}/dev"
 mount --bind /dev/pts "${MOUNT_DIR}/dev/pts"
 mount --bind /proc "${MOUNT_DIR}/proc"

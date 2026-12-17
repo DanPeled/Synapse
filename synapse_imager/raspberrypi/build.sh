@@ -150,7 +150,10 @@ if [[ "$(uname -m)" != "aarch64" && "$(uname -m)" != "arm64" ]]; then
   fi
 fi
 
-if [[ -f /etc/resolv.conf ]]; then cp /etc/resolv.conf "${MOUNT_DIR}/etc/resolv.conf" || true; fi
+# Write a real resolv.conf: the image may ship a symlink into /run, which is
+# empty inside a chroot and breaks apt/pip DNS.
+rm -f "${MOUNT_DIR}/etc/resolv.conf"
+printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "${MOUNT_DIR}/etc/resolv.conf"
 mount --bind /dev "${MOUNT_DIR}/dev"
 mount --bind /dev/pts "${MOUNT_DIR}/dev/pts"
 mount --bind /proc "${MOUNT_DIR}/proc"

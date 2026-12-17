@@ -153,6 +153,17 @@ def testImageBuildersCacheCompressedBaseImages() -> None:
         assert 'BASE_PATH="${BASE_CACHE_DIR}/${BASE_NAME}"' in text
 
 
+def testImageBuildersSetChrootDns() -> None:
+    builders = (
+        IMAGER_DIR / "armbian/build.sh",
+        IMAGER_DIR / "raspberrypi/build.sh",
+    )
+    for builder in builders:
+        text = builder.read_text()
+        assert 'rm -f "${MOUNT_DIR}/etc/resolv.conf"' in text
+        assert "nameserver 1.1.1.1" in text
+
+
 def testBuildersStageWheelWithReleaseFilename() -> None:
     """pip rejects a bare synapsefrc.whl; staging must keep the PEP 427 name."""
     builders = (
