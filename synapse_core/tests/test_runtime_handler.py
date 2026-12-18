@@ -193,6 +193,26 @@ class TestRuntimeManager(unittest.TestCase):
         self.assertEqual(stats["dropped_stream_frames"], 2)
         self.assertEqual(stats["failed_stream_frames"], 3)
 
+    def test_performance_stats_include_stage_profiling_when_enabled(self):
+        self.mock_camera_handler.getCameraHandle.return_value = None
+        self.mock_camera_handler.getPublishStats.return_value = {
+            "queued": 0,
+            "dropped": 0,
+            "failed": 0,
+        }
+
+        with patch("synapse.core.runtime_handler.STAGE_PROFILING_ENABLED", True):
+            profiler = self.handler._getStageProfiler(0)
+            assert profiler is not None
+            profiler.record("fixture", 0.0, now=0.01)
+
+            stats = self.handler.getPerformanceStats(0)
+
+            self.assertEqual(stats["stage_profiling_ms"]["fixture"]["samples"], 1)
+            self.assertAlmostEqual(
+                stats["stage_profiling_ms"]["fixture"]["average_ms"], 10.0
+            )
+
     def test_reported_fps_never_exceeds_camera_limit(self):
         """A short inter-frame gap must not report an impossible camera FPS."""
         camera = MagicMock()

@@ -8,6 +8,7 @@ import pytest
 from synapse.core.performance import (
     CameraPerformanceTracker,
     FrameRateMeter,
+    StageProfiler,
     latencyPercentiles,
     percentile,
     summarizeCameras,
@@ -25,6 +26,28 @@ def test_latency_percentiles_are_reported_in_milliseconds() -> None:
     assert stats["p50"] == pytest.approx(25.0)
     assert stats["p95"] == pytest.approx(38.5)
     assert stats["p99"] == pytest.approx(39.7)
+
+
+def test_stage_profiler_reports_counts_averages_and_percentiles() -> None:
+    profiler = StageProfiler(
+        stages=("fixture",), historySize=4, clock=lambda: 100.0
+    )
+    assert profiler.start() == 100.0
+    profiler.record("fixture", 10.0, now=10.01)
+    profiler.record("fixture", 20.0, now=20.03)
+
+    stats = profiler.snapshot()["fixture"]
+
+    assert stats["samples"] == 2
+    assert stats["total_ms"] == pytest.approx(40.0)
+    assert stats["average_ms"] == pytest.approx(20.0)
+    assert stats["p50"] == pytest.approx(20.0)
+    assert stats["p95"] == pytest.approx(29.0)
+    assert stats["p99"] == pytest.approx(29.8)
+
+    profiler.reset()
+    assert profiler.snapshot()["fixture"]["samples"] == 0
+    assert profiler.snapshot()["fixture"]["p50"] is None
 
 
 def test_tracker_records_fps_and_end_to_end_latency() -> None:
