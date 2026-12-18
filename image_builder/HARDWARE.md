@@ -56,6 +56,9 @@ USB-C gadget mode reserves that connector for device operation. Connect host
 peripherals and USB Ethernet adapters to remaining supported host ports.
 On Orange Pi 5 vendor kernels, the conflicting Armbian USB host-forcing service
 is masked. Kernel adapters and other ports retain their host support.
+On the Orange Pi 5, Realtek RTL9210 enclosures that enumerate as `0bda:9210`
+use the standard USB mass-storage driver from the first boot. This
+compatibility setting also applies to the RTL9210B with that USB ID.
 
 On the Orange Pi 5, Orange Pi 5 Plus and ROCK 5B, the data USB-C port is
 managed by an FUSB302 Type-C controller that sets the USB controller's role

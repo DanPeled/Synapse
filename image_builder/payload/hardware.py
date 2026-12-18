@@ -188,6 +188,25 @@ def setting(text, name, value):
     return "\n".join(lines + [f"{name}={value}"]) + "\n"
 
 
+def orangepi5_usb_storage(text):
+    """Keep Armbian's USB storage quirks and disable UAS for the RTL9210."""
+    existing = re.search(r"^usbstoragequirks=(.*)$", text, re.M)
+    # Armbian adds these Norelsys defaults at boot only if the list is empty.
+    quirks = existing.group(1).strip() if existing else ""
+    quirks = quirks or "0x2537:0x1066:u,0x2537:0x1068:u"
+    preserved = []
+    flags = "u"
+    for quirk in quirks.split(","):
+        quirk = quirk.strip()
+        realtek = re.fullmatch(r"(?:0x)?0bda:(?:0x)?9210:([a-z]*)", quirk, re.I)
+        if realtek:
+            flags += realtek.group(1).lower()
+        elif quirk:
+            preserved.append(quirk)
+    flags = "".join(dict.fromkeys(flags))
+    return setting(text, "usbstoragequirks", ",".join([*preserved, f"0bda:9210:{flags}"]))
+
+
 def compile_overlay(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
@@ -405,6 +424,8 @@ def configure_rockchip(root, board):
         text = setting(text, key, " ".join(dict.fromkeys(existing + additions)))
     for key, value in profile.get("armbian_env", {}).items():
         text = setting(text, key, value)
+    if board == "orangepi5":
+        text = orangepi5_usb_storage(text)
     env.write_text(text)
     return {**profile, "pwm": "hardware", "usb_c_gadget": gadget}
 
@@ -685,6 +706,16 @@ def validate(root):
         assert ("synapse-usb-c" in env) == ROCKCHIP[board].get("usb_c_gadget", True)
         for key, value in ROCKCHIP[board].get("armbian_env", {}).items():
             assert re.search(rf"^{key}={re.escape(value)}$", env, re.M)
+        if board == "orangepi5":
+            quirks = re.search(r"^usbstoragequirks=(.*)$", env, re.M)
+            assert quirks and any(
+                re.fullmatch(r"0bda:9210:u[a-z]*", item)
+                for item in quirks.group(1).split(",")
+            ), "Missing Orange Pi 5 USB storage quirk"
+            boot_script = (root / "boot/boot.scr").read_bytes()
+            assert (
+                b"usb-storage.quirks=${usbstoragequirks}" in boot_script
+            ), "Orange Pi 5 boot script does not pass USB storage quirks to the kernel"
     elif board in ALLWINNER:
         profile = ALLWINNER[board]
         name = allwinner_overlay_name(board)

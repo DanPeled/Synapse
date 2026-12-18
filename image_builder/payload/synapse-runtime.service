@@ -1,8 +1,7 @@
 [Unit]
 Description=Synapse vision runtime
-After=network-online.target synapse-firstboot.service
+After=network-online.target armbian-resize-filesystem.service
 Wants=network-online.target
-Requires=synapse-firstboot.service
 
 [Service]
 Type=simple

@@ -59,6 +59,20 @@ def test_env_edits_preserve_boot_identity():
     assert after.count("overlays=") == 1
 
 
+@pytest.mark.parametrize(
+    ("before", "expected"),
+    [
+        ("", "0x2537:0x1066:u,0x2537:0x1068:u,0bda:9210:u"),
+        ("usbstoragequirks=\n", "0x2537:0x1066:u,0x2537:0x1068:u,0bda:9210:u"),
+        ("usbstoragequirks=1058:1234:u,0x0BDA:0x9210:g\n", "1058:1234:u,0bda:9210:ug"),
+    ],
+)
+def test_orangepi5_usb_storage_preserves_existing_quirks(before, expected):
+    env = hardware.orangepi5_usb_storage("rootdev=UUID=keep\n" + before)
+    assert env == f"rootdev=UUID=keep\nusbstoragequirks={expected}\n"
+    assert hardware.orangepi5_usb_storage(env) == env
+
+
 def test_missing_cm5_tree_fails_instead_of_claiming_shared_compatibility(tmp_path):
     boot = tmp_path / "boot/firmware"
     boot.mkdir(parents=True)

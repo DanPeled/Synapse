@@ -130,6 +130,10 @@ Every network link is optional, so `systemd-networkd-wait-online` is capped at
 20 seconds: a boot without Ethernet or DHCP no longer delays the runtime by the
 default two minutes.
 
+When Armbian schedules root filesystem expansion, the image waits for it
+before generating SSH host keys or starting the vision runtime. The runtime
+can start even if SSH host-key generation fails.
+
 The application runs as `synapse`, with project files in
 `/home/synapse/Synapse` and a virtual environment at `/home/synapse/.venv`.
 These paths match the current installer, which preserves the image-owned service

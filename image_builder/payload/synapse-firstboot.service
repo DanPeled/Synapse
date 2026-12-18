@@ -1,6 +1,8 @@
 [Unit]
 Description=Initialize unique Synapse image SSH identity
-Before=ssh.service synapse-runtime.service
+# Let Armbian finish expanding the root filesystem before writing host keys.
+After=armbian-resize-filesystem.service
+Before=ssh.service
 ConditionPathExists=!/var/lib/synapse/identity-initialized
 
 [Service]
