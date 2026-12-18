@@ -166,6 +166,18 @@ def audit_python(system=False):
     }
 
 
+def _pip_supports_legacy_certs(python):
+    # pip 25 removed the legacy-certs choice from --use-deprecated (only
+    # legacy-resolver remains). On such pip, --cert alone selects the PEM bundle.
+    help_text = subprocess.run(
+        [python, "-m", "pip", "install", "--help"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return "legacy-certs" in help_text
+
+
 def bootstrap_python(python):
     # Older pip combines its bundled roots with system roots. During bootstrap,
     # explicitly select its documented PEM-only path and the filtered bundle.
@@ -173,21 +185,16 @@ def bootstrap_python(python):
     with tempfile.TemporaryDirectory(prefix="synapse-tls-") as temporary:
         bundle = Path(temporary) / "ca-bundle.pem"
         write_bundle(bundle)
-        subprocess.run(
-            [
-                python,
-                "-m",
-                "pip",
-                "--cert",
-                str(bundle),
-                "--use-deprecated=legacy-certs",
-                "install",
-                "--upgrade",
-                f"pip=={PIP_VERSION}",
-                f"certifi=={CERTIFI_VERSION}",
-            ],
-            check=True,
-        )
+        command = [python, "-m", "pip", "--cert", str(bundle)]
+        if _pip_supports_legacy_certs(python):
+            command.append("--use-deprecated=legacy-certs")
+        command += [
+            "install",
+            "--upgrade",
+            f"pip=={PIP_VERSION}",
+            f"certifi=={CERTIFI_VERSION}",
+        ]
+        subprocess.run(command, check=True)
 
 
 def distrust_debian():

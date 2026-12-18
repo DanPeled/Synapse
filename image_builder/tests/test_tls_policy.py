@@ -60,15 +60,37 @@ def test_empty_store_cannot_pass_an_audit_or_be_written(tmp_path, monkeypatch):
         tls_policy.write_bundle(tmp_path / "empty.pem")
 
 
+def _fake_pip(monkeypatch, commands, use_deprecated_choices):
+    class _Result:
+        stdout = f"--use-deprecated={use_deprecated_choices}"
+
+    def fake_run(args, **kwargs):
+        commands.append(args)
+        return _Result()
+
+    monkeypatch.setattr(tls_policy.subprocess, "run", fake_run)
+
+
 def test_python_bootstrap_keeps_verification_enabled(monkeypatch):
     commands = []
-    monkeypatch.setattr(
-        tls_policy.subprocess, "run", lambda args, **kwargs: commands.append(args)
-    )
+    _fake_pip(monkeypatch, commands, "legacy-resolver, legacy-certs")
     tls_policy.bootstrap_python("/python")
-    command = commands[0]
+    command = commands[-1]
     assert "--cert" in command
     assert f"pip=={tls_policy.PIP_VERSION}" in command
     assert f"certifi=={tls_policy.CERTIFI_VERSION}" in command
     assert "--trusted-host" not in command
     assert "--use-deprecated=legacy-certs" in command
+
+
+def test_python_bootstrap_omits_removed_legacy_certs_flag(monkeypatch):
+    # pip >= 25 dropped the legacy-certs choice; --cert alone selects the bundle.
+    commands = []
+    _fake_pip(monkeypatch, commands, "legacy-resolver")
+    tls_policy.bootstrap_python("/python")
+    command = commands[-1]
+    assert "--cert" in command
+    assert "--use-deprecated=legacy-certs" not in command
+    assert "--trusted-host" not in command
+    assert f"pip=={tls_policy.PIP_VERSION}" in command
+    assert f"certifi=={tls_policy.CERTIFI_VERSION}" in command
