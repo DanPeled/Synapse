@@ -7,12 +7,15 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import ipaddress
+
 import synapse_installer.direct_connect as direct_connect
 from synapse_installer.direct_connect import (
     DirectLinkInterface,
     describeHostNetwork,
     findDirectLinkInterfaces,
     hasDirectLink,
+    iterIPv4Interfaces,
     pickPreferredInterface,
 )
 
@@ -79,3 +82,31 @@ def test_describe_host_network(monkeypatch):
         text = describeHostNetwork()
     assert "usb0" in text
     assert "169.254.2.100" in text
+
+
+def test_find_direct_link_interfaces_includes_gadget_subnet(monkeypatch):
+    # The image's USB-C gadget gives the host a 10.12.194.0/28 address via
+    # DHCP; that interface is a direct link even though it is not link-local.
+    interfaces = {
+        "eth0": [_address(AF_INET, "192.168.1.50", "255.255.255.0")],
+        "rndis0": [_address(AF_INET, "10.12.194.6", "255.255.255.240")],
+        "usb0": [_address(AF_INET, "169.254.2.100")],
+    }
+    monkeypatch.setattr(direct_connect.psutil, "net_if_addrs", lambda: interfaces)
+
+    found = findDirectLinkInterfaces()
+    by_name = {item.name: item for item in found}
+
+    assert set(by_name) == {"rndis0", "usb0"}
+    assert by_name["rndis0"].isUsb is True
+    assert by_name["rndis0"].network == ipaddress.ip_network("10.12.194.0/28")
+
+
+def test_iter_ipv4_interfaces_skips_loopback(monkeypatch):
+    interfaces = {
+        "lo": [_address(AF_INET, "127.0.0.1", "255.0.0.0")],
+        "rndis0": [_address(AF_INET, "10.12.194.6", "255.255.255.240")],
+    }
+    monkeypatch.setattr(direct_connect.psutil, "net_if_addrs", lambda: interfaces)
+
+    assert list(iterIPv4Interfaces()) == [("rndis0", "10.12.194.6", "255.255.255.240")]
