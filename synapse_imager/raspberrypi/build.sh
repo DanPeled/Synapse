@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Fast Raspberry Pi image build: customize an official Raspberry Pi OS Lite
-# image (download + chroot provision + repack) instead of running pi-gen.
+# image (download + chroot provision + repack).
 
 set -euo pipefail
 
@@ -165,7 +165,7 @@ cp -a "${IMAGER_DIR}/common/usb_gadget/." "${MOUNT_DIR}/opt/synapse-build/usb_ga
 install -m 0644 "${WHEEL}" "${MOUNT_DIR}/opt/synapse-build/$(basename "${WHEEL}")"
 cp -a "${IMAGER_DIR}/sample_project/." "${MOUNT_DIR}/opt/synapse-build/sample_project/"
 
-# Configure boot for USB gadget (same as previous pi-gen stage).
+# Configure boot for USB gadget.
 CONFIG_TXT="${MOUNT_DIR}/boot/firmware/config.txt"
 if [[ ! -f "${CONFIG_TXT}" ]]; then CONFIG_TXT="${MOUNT_DIR}/boot/config.txt"; fi
 if [[ -f "${CONFIG_TXT}" ]]; then

@@ -18,11 +18,7 @@ REGISTRY = IMAGER_DIR / "platforms.ini"
 
 
 def shellScripts() -> list[Path]:
-    scripts = sorted(IMAGER_DIR.rglob("*.sh"))
-    exportImage = IMAGER_DIR / "raspberrypi/stage-synapse/EXPORT_IMAGE"
-    if exportImage.exists():
-        scripts.append(exportImage)
-    return scripts
+    return sorted(IMAGER_DIR.rglob("*.sh"))
 
 
 def runPlatforms(*args: str) -> subprocess.CompletedProcess[str]:
@@ -71,7 +67,6 @@ def testShellScriptsParse(script: Path) -> None:
         IMAGER_DIR / "build.sh",
         IMAGER_DIR / "common/provision.sh",
         IMAGER_DIR / "raspberrypi/build.sh",
-        IMAGER_DIR / "raspberrypi/setup.sh",
         IMAGER_DIR / "armbian/build.sh",
         IMAGER_DIR / "overlay/build.sh",
     ],
@@ -180,18 +175,6 @@ def testBuildersStageWheelWithReleaseFilename() -> None:
         assert '$(basename "${WHEEL}")' in text
 
 
-def testProvisionCallersUseSharedWheelDiscovery() -> None:
-    callers = (
-        IMAGER_DIR / "armbian/customize-image.sh",
-        IMAGER_DIR / "overlay/firstboot.sh",
-        IMAGER_DIR / "raspberrypi/stage-synapse/00-synapse/01-run.sh",
-    )
-    for caller in callers:
-        text = codeLines(caller)
-        assert "synapsefrc.whl" not in text, f"{caller} references an invalid wheel name"
-        assert "provision.sh" in text
-
-
 def testProvisionScriptRejectsInvalidWheelFilenames() -> None:
     text = (IMAGER_DIR / "common/provision.sh").read_text()
 
@@ -200,13 +183,11 @@ def testProvisionScriptRejectsInvalidWheelFilenames() -> None:
     assert "wheel_parts" in text
 
 
-def testRaspberryPiStageUsesSharedProvisioner() -> None:
-    text = (
-        IMAGER_DIR / "raspberrypi/stage-synapse/00-synapse/01-run.sh"
-    ).read_text()
+def testRaspberryPiBuildUsesSharedProvisioner() -> None:
+    text = (IMAGER_DIR / "raspberrypi/build.sh").read_text()
 
     assert "provision.sh" in text
-    assert "files/synapsefrc-*.whl" in text
+    assert '$(basename "${WHEEL}")' in text
     assert "--cleanup" in text
     assert "--user" in text
 

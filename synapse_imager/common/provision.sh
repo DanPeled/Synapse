@@ -7,7 +7,7 @@
 #
 # The script is intentionally usable in three places:
 #
-#   * inside an image build chroot (pi-gen, Armbian),
+#   * inside an image build chroot (Armbian/Raspberry Pi image builds),
 #   * on a running device (the Jetson overlay), and
 #   * by a developer who wants the same layout as a release image.
 #
