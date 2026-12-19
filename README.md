@@ -39,6 +39,32 @@ discovery mean no manual network setup is needed on Windows, macOS, or Linux.
 See [the imager README](synapse_imager/README.md#direct-usb--ethernet-connection-usb-gadget-mode)
 for details.
 
+## Performance profiling
+
+Synapse records capture, processing, and end-to-end latency by default. For a
+deeper look at where processing time goes, enable optional per-stage timing on
+a device or development machine:
+
+```bash
+SYNAPSE_STAGE_PROFILING=1 python -m synapse
+```
+
+The `stage_profiling_ms` section in performance statistics then reports sample
+counts, averages, and P50/P95/P99 timings for frame fixtures, pipeline
+execution, result handling, finalization, and publication. It is off by default
+so normal runtime overhead stays unchanged.
+
+CPU-only microbenchmarks and profiles are also available:
+
+```bash
+python scripts/benchmark_runtime_hotpaths.py --json > before.json
+python scripts/profile_runtime_hotpaths.py --case color_process_frame
+```
+
+The benchmark excludes camera I/O and result publication so it can be compared
+across machines and dependency versions without hardware variance. Use the
+stage timers or the multi-camera benchmark scripts for end-to-end measurements.
+
 ## License
 
 This project is licensed under the [GNU V3 License](LICENSE).

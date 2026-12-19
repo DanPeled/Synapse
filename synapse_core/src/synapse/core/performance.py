@@ -35,6 +35,82 @@ def latencyPercentiles(values: Iterable[float]) -> Dict[str, Optional[float]]:
     }
 
 
+class StageProfiler:
+    """Collect optional per-stage timings for one camera's frame path.
+
+    Runtime profiling is disabled by default. When enabled, each worker records
+    a small number of monotonic timestamps per frame and snapshots report
+    P50/P95/P99 in milliseconds. Sampling is bounded so a long-running device
+    cannot grow memory without limit.
+    """
+
+    DEFAULT_STAGES: Final[tuple[str, ...]] = (
+        "fixture",
+        "pipeline_process",
+        "handle_results",
+        "finalize",
+        "publish",
+    )
+
+    def __init__(
+        self,
+        stages: Iterable[str] = DEFAULT_STAGES,
+        historySize: int = 4096,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self._clock = clock
+        self._historySize = max(1, int(historySize))
+        self._stages: tuple[str, ...] = tuple(stages)
+        self._lock = threading.Lock()
+        self._samples: Dict[str, Deque[float]] = {
+            stage: deque(maxlen=self._historySize) for stage in self._stages
+        }
+        self._counts: Dict[str, int] = {stage: 0 for stage in self._stages}
+        self._totals: Dict[str, float] = {stage: 0.0 for stage in self._stages}
+
+    def start(self) -> float:
+        """Return a monotonic start timestamp for a stage."""
+        return self._clock()
+
+    def record(self, stage: str, startedAt: float, now: Optional[float] = None) -> None:
+        """Record one completed stage sample in seconds."""
+        endedAt = self._clock() if now is None else float(now)
+        elapsed = max(0.0, endedAt - float(startedAt))
+        with self._lock:
+            self._samples[stage].append(elapsed)
+            self._counts[stage] += 1
+            self._totals[stage] += elapsed
+
+    def snapshot(self) -> Dict[str, Dict[str, Any]]:
+        """Return counts, averages, and latency percentiles per stage in ms."""
+        with self._lock:
+            samples = {
+                stage: tuple(self._samples[stage]) for stage in self._stages
+            }
+            counts = dict(self._counts)
+            totals = dict(self._totals)
+
+        result: Dict[str, Dict[str, Any]] = {}
+        for stage in self._stages:
+            count = counts[stage]
+            totalMs = totals[stage] * 1000.0
+            result[stage] = {
+                "samples": count,
+                "total_ms": totalMs,
+                "average_ms": None if count == 0 else totalMs / count,
+                **latencyPercentiles(samples[stage]),
+            }
+        return result
+
+    def reset(self) -> None:
+        """Discard all stage samples."""
+        with self._lock:
+            for stage in self._stages:
+                self._samples[stage].clear()
+                self._counts[stage] = 0
+                self._totals[stage] = 0.0
+
+
 class FrameRateMeter:
     """Estimate a frame rate from timestamps taken on one monotonic clock.
 

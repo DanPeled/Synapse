@@ -48,7 +48,7 @@ from .camera_handler import CameraHandler
 from .config import Config, NetworkConfig, yaml
 from .lifecycle import joinThread
 from .nt_keys import NTKeys
-from .performance import CameraPerformanceTracker, FrameRateMeter
+from .performance import CameraPerformanceTracker, FrameRateMeter, StageProfiler
 from .pipeline import (
     FrameResult,
     Pipeline,
@@ -73,6 +73,16 @@ METRICS_INTERVAL_SECONDS: Final[float] = 1.0
 # FPS is reported at most once per second by sendLatency; use the same span
 # for the measurement window so the published value describes that interval.
 FRAME_FPS_WINDOW_SECONDS: Final[float] = 1.0
+
+
+def _stageProfilingEnabled() -> bool:
+    """Return whether optional per-frame stage profiling is enabled."""
+    value = os.getenv("SYNAPSE_STAGE_PROFILING", "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+STAGE_PROFILING_ENABLED: Final[bool] = _stageProfilingEnabled()
+STAGE_PROFILING_HISTORY: Final[int] = 4096
 _ROTATIONS: Final[dict[int, int]] = {
     90: cv2.ROTATE_90_CLOCKWISE,
     180: cv2.ROTATE_180,
@@ -185,6 +195,7 @@ class RuntimeManager:
         self._lastLatencyReportTime: dict[CameraID, float] = {}
         self._performanceLock = threading.Lock()
         self._performanceTrackers: Dict[CameraID, CameraPerformanceTracker] = {}
+        self._stageProfilers: Dict[CameraID, StageProfiler] = {}
         self._frameSequence: Dict[CameraID, int] = {}
         self._frameFixtureCache: Dict[
             CameraID, Tuple[Any, int, Tuple[int, int], int, np.ndarray]
@@ -257,6 +268,11 @@ class RuntimeManager:
                     cameraID,
                     FrameRateMeter(windowSeconds=FRAME_FPS_WINDOW_SECONDS),
                 )
+                if STAGE_PROFILING_ENABLED:
+                    self._stageProfilers.setdefault(
+                        cameraID,
+                        StageProfiler(historySize=STAGE_PROFILING_HISTORY),
+                    )
             if cameraID not in self.pipelineBindings:
                 self.pipelineBindings[cameraID] = DEFAULT_PIPELINE_FOR_NEW_CAMERA
             if (
@@ -779,6 +795,7 @@ class RuntimeManager:
     ) -> bool:
         camera_handles = self.cameraHandler.cameraHandles
         handle = camera_handles[cameraIndex]
+        stageProfiler = self._getStageProfiler(cameraIndex)
 
         now = time.perf_counter()
 
@@ -802,10 +819,14 @@ class RuntimeManager:
         pipeline = self.pipelineHandler.getPipeline(
             pipeline_bindings.get(cameraIndex, -1), cameraIndex
         )
+        fixtureStart = time.perf_counter() if stageProfiler is not None else 0.0
         try:
             frame = self._fixtureFrameForPipeline(cameraIndex, frame, pipeline)
         except Exception:
             pass
+        finally:
+            if stageProfiler is not None:
+                stageProfiler.record("fixture", fixtureStart)
 
         processedFrame = frame
         if pipeline is not None:
@@ -815,14 +836,15 @@ class RuntimeManager:
             # slightly later processing start. Pose estimators use this to
             # account for vision latency, so it must describe the frame.
             frameTimestamp = max(0.0, processStart - captureLatency)
+            pipelineStart = time.perf_counter() if stageProfiler is not None else 0.0
+            result: Any = None
+            processSucceeded = False
             try:
                 begin = getattr(pipeline, "_beginFrame", None)
                 if callable(begin):
                     begin(frameTimestamp, sequence)
                 result = pipeline.processFrame(frame, frameTimestamp)
-                out = self.handleResults(result, cameraIndex)
-                if out is not None:
-                    processedFrame = out
+                processSucceeded = True
             except Exception as e:
                 detail = self._pipelineErrorThrottle.exceptionDetail(
                     cameraIndex, e, lambda: "\n" + traceback.format_exc()
@@ -832,6 +854,29 @@ class RuntimeManager:
                         f"Pipeline error for camera {getattr(handle, 'name', cameraIndex)}: {detail}"
                     )
             finally:
+                if stageProfiler is not None:
+                    stageProfiler.record("pipeline_process", pipelineStart)
+
+            if processSucceeded:
+                resultsStart = time.perf_counter() if stageProfiler is not None else 0.0
+                try:
+                    out = self.handleResults(result, cameraIndex)
+                    if out is not None:
+                        processedFrame = out
+                except Exception as e:
+                    detail = self._pipelineErrorThrottle.exceptionDetail(
+                        cameraIndex, e, lambda: "\n" + traceback.format_exc()
+                    )
+                    if detail is not None:
+                        log.err(
+                            f"Pipeline error for camera {getattr(handle, 'name', cameraIndex)}: {detail}"
+                        )
+                finally:
+                    if stageProfiler is not None:
+                        stageProfiler.record("handle_results", resultsStart)
+
+            finalizeStart = time.perf_counter() if stageProfiler is not None else 0.0
+            try:
                 finalize = getattr(pipeline, "_finalizeFrameResult", None)
                 if callable(finalize):
                     try:
@@ -841,6 +886,9 @@ class RuntimeManager:
                             f"Failed to finalize pipeline result for camera "
                             f"{getattr(handle, 'name', cameraIndex)}: {e}"
                         )
+            finally:
+                if stageProfiler is not None:
+                    stageProfiler.record("finalize", finalizeStart)
 
         processEnd = time.perf_counter()
         processLatency = processEnd - processStart
@@ -868,6 +916,7 @@ class RuntimeManager:
                 lease = takeLease()
 
         transferredLease = False
+        publishStart = time.perf_counter() if stageProfiler is not None else 0.0
         try:
             transferredLease = self.cameraHandler.publishFrame(
                 processedFrame, handle, fps=int(cameraFps), lease=lease
@@ -875,6 +924,8 @@ class RuntimeManager:
         except Exception:
             pass
         finally:
+            if stageProfiler is not None:
+                stageProfiler.record("publish", publishStart)
             if lease is not None and not transferredLease:
                 returnLease = getattr(handle, "returnLease", None)
                 if returnLease is not None:
@@ -920,6 +971,16 @@ class RuntimeManager:
                 self._performanceTrackers[cameraIndex] = tracker
             return tracker
 
+    def _getStageProfiler(self, cameraIndex: CameraID) -> Optional[StageProfiler]:
+        if not STAGE_PROFILING_ENABLED:
+            return None
+        with self._performanceLock:
+            profiler = self._stageProfilers.get(cameraIndex)
+            if profiler is None:
+                profiler = StageProfiler(historySize=STAGE_PROFILING_HISTORY)
+                self._stageProfilers[cameraIndex] = profiler
+            return profiler
+
     def getPerformanceStats(
         self, cameraIndex: Optional[CameraID] = None
     ) -> Dict[Any, Any]:
@@ -950,6 +1011,10 @@ class RuntimeManager:
             stats["dropped_stream_frames"] = publish["dropped"]
             stats["queued_stream_frames"] = publish["queued"]
             stats["failed_stream_frames"] = publish["failed"]
+            if STAGE_PROFILING_ENABLED:
+                profiler = self._stageProfilers.get(index)
+                if profiler is not None:
+                    stats["stage_profiling_ms"] = profiler.snapshot()
             if cameraIndex is None:
                 results[index] = stats
             else:
@@ -964,6 +1029,8 @@ class RuntimeManager:
                     tracker.reset()
                 for meter in self._frameRateMeters.values():
                     meter.reset()
+                for profiler in self._stageProfilers.values():
+                    profiler.reset()
             else:
                 tracker = self._performanceTrackers.get(cameraIndex)
                 if tracker is not None:
@@ -971,6 +1038,9 @@ class RuntimeManager:
                 meter = self._frameRateMeters.get(cameraIndex)
                 if meter is not None:
                     meter.reset()
+                profiler = self._stageProfilers.get(cameraIndex)
+                if profiler is not None:
+                    profiler.reset()
         if cameraIndex is None:
             for handle in self.cameraHandler.cameraHandles.values():
                 if hasattr(handle, "resetCaptureStats"):
