@@ -5,7 +5,7 @@
 import math
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple, cast
 
 import cv2
 import numpy as np
@@ -54,13 +54,11 @@ def _objectPointsForPose(
         (0.0, halfSize, halfSize),
     )
     return tuple(
-        tuple(
-            wpilibTranslationToOpenCv(
-                (
-                    pose + Transform3d(Translation3d(*corner), Rotation3d())
-                ).translation()
-            )
-        )
+        cast(Tuple[float, float, float], tuple(wpilibTranslationToOpenCv(
+            (
+                pose + Transform3d(Translation3d(*corner), Rotation3d())
+            ).translation()
+        )))
         for corner in corners
     )
 
