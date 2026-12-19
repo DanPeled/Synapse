@@ -4,7 +4,7 @@
 
 import time
 from time import monotonic_ns
-from typing import List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -14,6 +14,9 @@ from wpiutil import PixelFormat
 
 from ...stypes import CameraName, PropertyMetaDict, Size
 from .synapse_camera import SynapseCamera
+
+_TemplateKey = Tuple[str, int, int]
+_NO_SIGNAL_TEMPLATES: Dict[_TemplateKey, np.ndarray] = {}
 
 
 class NoSignalCamera(SynapseCamera):
@@ -51,17 +54,21 @@ class NoSignalCamera(SynapseCamera):
         try:
             # Prevent busy-spin when a physical camera is not present.
             time.sleep(1.0 / 30.0)
-            frame = generateNoSignalFrame(self._name, self._index, self.resolution)
-            if buffer is not None and frame is not None:
-                h, w = frame.shape[:2]
+            if buffer is not None:
                 bh, bw = buffer.shape[:2]
-                if h == bh and w == bw:
-                    buffer[:] = frame
+                if (bw, bh) == self.resolution:
+                    generateNoSignalFrame(
+                        self._name, self._index, self.resolution, dst=buffer
+                    )
                     return monotonic_ns() // 1000, buffer
-                resized = cv2.resize(frame, (bw, bh), interpolation=cv2.INTER_AREA)
-                buffer[:] = resized
+                frame = generateNoSignalFrame(self._name, self._index, self.resolution)
+                if frame is None:
+                    return monotonic_ns() // 1000, None
+                cv2.resize(frame, (bw, bh), dst=buffer, interpolation=cv2.INTER_AREA)
                 return monotonic_ns() // 1000, buffer
-            return monotonic_ns() // 1000, frame
+            return monotonic_ns() // 1000, generateNoSignalFrame(
+                self._name, self._index, self.resolution
+            )
         except Exception:
             return monotonic_ns() // 1000, None
 
@@ -102,7 +109,10 @@ class NoSignalCamera(SynapseCamera):
 
 
 def generateNoSignalFrame(
-    name: CameraName, cameraIndex: CameraID, size: Resolution = (640, 480)
+    name: CameraName,
+    cameraIndex: CameraID,
+    size: Resolution = (640, 480),
+    dst: Optional[np.ndarray] = None,
 ) -> Frame:
     try:
         width, height = int(size[0]), int(size[1])
@@ -111,27 +121,24 @@ def generateNoSignalFrame(
     except Exception:
         width, height = 640, 480
 
-    frame = np.zeros((height, width, 3), dtype=np.uint8)
+    # Cache only the static color bars by resolution. The overlay text and
+    # noise vary per frame/camera, but bars are the expensive constant part and
+    # the cache stays bounded by the small set of configured resolutions.
+    template = _NO_SIGNAL_TEMPLATES.get(("bars", width, height))
+    if template is None:
+        template = _buildNoSignalTemplate(width, height)
+        _NO_SIGNAL_TEMPLATES[("bars", width, height)] = template
 
-    colors = [
-        (255, 255, 255),  # white
-        (0, 255, 255),  # yellow
-        (255, 255, 0),  # cyan
-        (255, 0, 255),  # magenta
-        (0, 0, 255),  # red
-        (255, 0, 0),  # blue
-    ]
-
-    bar_width = max(1, width // len(colors))
-    for i, color in enumerate(colors):
-        start_x = i * bar_width
-        end_x = (i + 1) * bar_width if i < len(colors) - 1 else width
-        frame[:, start_x:end_x] = color
+    if dst is not None and dst.shape[:2] == (height, width) and dst.shape[2:] == (3,):
+        frame = dst
+        np.copyto(frame, template)
+    else:
+        frame = template.copy()
 
     try:
         noise_intensity = int(np.random.randint(10, 40))
         noise = np.random.randint(0, noise_intensity, frame.shape, dtype=np.uint8)
-        frame = cv2.add(frame, noise)
+        cv2.add(frame, noise, dst=frame)
     except Exception:
         pass
 
@@ -155,39 +162,25 @@ def generateNoSignalFrame(
     except Exception:
         pass
 
-    try:
-        text = f"NO SIGNAL | {name} (#{cameraIndex})"
-        font = cv2.FONT_HERSHEY_SIMPLEX
-        font_scale = min(width, height) / 800.0
-        thickness = max(1, int(font_scale * 2))
-        text_size = cv2.getTextSize(text, font, font_scale, thickness)[0]
-        text_x = max(0, (width - text_size[0]) // 2)
-        text_y = max(text_size[1], (height + text_size[1]) // 2)
+    return frame
 
-        # Black outline
-        cv2.putText(
-            frame,
-            text,
-            (text_x, text_y),
-            font,
-            font_scale,
-            (0, 0, 0),
-            thickness + 2,
-            cv2.LINE_AA,
-        )
 
-        # White foreground
-        cv2.putText(
-            frame,
-            text,
-            (text_x, text_y),
-            font,
-            font_scale,
-            (255, 255, 255),
-            thickness,
-            cv2.LINE_AA,
-        )
-    except Exception:
-        pass
+def _buildNoSignalTemplate(width: int, height: int) -> np.ndarray:
+    frame = np.zeros((height, width, 3), dtype=np.uint8)
+
+    colors = [
+        (255, 255, 255),  # white
+        (0, 255, 255),  # yellow
+        (255, 255, 0),  # cyan
+        (255, 0, 255),  # magenta
+        (0, 0, 255),  # red
+        (255, 0, 0),  # blue
+    ]
+
+    bar_width = max(1, width // len(colors))
+    for i, color in enumerate(colors):
+        start_x = i * bar_width
+        end_x = (i + 1) * bar_width if i < len(colors) - 1 else width
+        frame[:, start_x:end_x] = color
 
     return frame

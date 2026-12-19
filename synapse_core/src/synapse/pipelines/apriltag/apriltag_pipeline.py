@@ -308,7 +308,7 @@ class ApriltagPipelineSettings(PipelineSettings):
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class ApriltagDetectionResult:
     detection: AprilTagDetection
     timestamp: float

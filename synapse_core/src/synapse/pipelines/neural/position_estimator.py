@@ -63,7 +63,7 @@ def parseObjectDimensions(data: Any) -> Dict[str, ObjectSize]:
     return dimensions
 
 
-@dataclass
+@dataclass(slots=True)
 class PositionEstimatorConfig:
     """Calibration and filtering values used by :class:`PositionEstimator`."""
 
