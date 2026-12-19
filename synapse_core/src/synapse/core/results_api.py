@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import struct
 from dataclasses import fields, is_dataclass
 from functools import lru_cache
 from typing import Any, Callable, cast
@@ -220,3 +221,87 @@ def serializePipelineResult(result: PipelineResult) -> bytes:
     WebSocket consumers are unaffected.
     """
     return cast(bytes, msgpack.packb(result, default=_toMsgpackable, use_bin_type=True))
+
+
+# -------------------
+# Empty result envelopes
+# -------------------
+
+# Most frames publish no detections. Encoding the same three-key map with
+# msgpack every frame allocates the envelope dict and a fresh packed buffer.
+# Keep an immutable template per integer width instead; each call copies it and
+# writes only the two changing fields. The cache is bounded (five widths) and
+# holds no caller data, so concurrent camera workers cannot corrupt one
+# another's results.
+_SEQUENCE_KEY = cast(bytes, msgpack.packb("sequence", use_bin_type=True))
+_TIMESTAMP_KEY = cast(bytes, msgpack.packb("timestamp", use_bin_type=True))
+_DATA_KEY = cast(bytes, msgpack.packb("data", use_bin_type=True))
+_SEQUENCE_MARKERS: dict[int, int] = {2: 0xCC, 3: 0xCD, 5: 0xCE, 9: 0xCF}
+_SEQUENCE_FORMATS: dict[int, str] = {2: ">B", 3: ">H", 5: ">I", 9: ">Q"}
+_MAX_UINT64 = (1 << 64) - 1
+
+
+def _sequenceWidth(sequence: int) -> int:
+    if sequence <= 0x7F:
+        return 1
+    if sequence <= 0xFF:
+        return 2
+    if sequence <= 0xFFFF:
+        return 3
+    if sequence <= 0xFFFFFFFF:
+        return 5
+    return 9
+
+
+@lru_cache(maxsize=8)
+def _emptyEnvelopeTemplate(width: int) -> tuple[bytes, int, int]:
+    """Return ``(template, sequenceOffset, timestampOffset)`` for a width."""
+    marker = _SEQUENCE_MARKERS.get(width)
+    sequenceValue = bytes((marker,)) + bytes(width - 1) if marker else b"\x7f"
+    template = (
+        b"\x83"  # fixmap with three entries
+        + _SEQUENCE_KEY
+        + sequenceValue
+        + _TIMESTAMP_KEY
+        + b"\xcb"  # float64
+        + struct.pack(">d", 0.0)
+        + _DATA_KEY
+        + b"\xc0"  # nil
+    )
+    sequenceOffset = 1 + len(_SEQUENCE_KEY)
+    timestampOffset = (
+        sequenceOffset + width + len(_TIMESTAMP_KEY) + 1  # float64 marker
+    )
+    return template, sequenceOffset, timestampOffset
+
+
+def serializeEmptyResultEnvelope(sequence: int, timestamp: float) -> bytes:
+    """Serialize a no-detection envelope without building a dict or parse tree.
+
+    The result is byte-for-byte identical to::
+
+        serializePipelineResult({"sequence": sequence, "timestamp": timestamp, "data": None})
+
+    The cached template is immutable. Every call patches a private copy, so no
+    mutable buffer is shared between frames or concurrent cameras. Unusual
+    sequence values (negative or wider than uint64) fall back to the general
+    serializer to keep its exact semantics.
+    """
+    if sequence < 0 or sequence > _MAX_UINT64:
+        return serializePipelineResult(
+            {"sequence": sequence, "timestamp": timestamp, "data": None}
+        )
+
+    width = _sequenceWidth(sequence)
+    template, sequenceOffset, timestampOffset = _emptyEnvelopeTemplate(width)
+    payload = bytearray(template)
+    if width == 1:
+        payload[sequenceOffset] = sequence
+    else:
+        # Write into the private copy directly; no intermediate int/float
+        # bytes objects are allocated per frame.
+        struct.pack_into(
+            _SEQUENCE_FORMATS[width], payload, sequenceOffset + 1, sequence
+        )
+    struct.pack_into(">d", payload, timestampOffset, float(timestamp))
+    return bytes(payload)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from math import radians
 
 import msgpack
+import pytest
 import wpimath as geometry
 from synapse.core import results_api as api
 
@@ -260,3 +261,50 @@ def test_fast_serializer_keeps_the_wire_format():
     for result in results:
         expected = msgpack.packb(api.parsePipelineResult(result), use_bin_type=True)
         assert api.serializePipelineResult(result) == expected
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [0, 1, 127, 128, 255, 256, 65535, 65536, 2**32 - 1, 2**32, 2**64 - 1],
+)
+@pytest.mark.parametrize("timestamp", [0.0, 12.5, 1000.125])
+def test_empty_envelope_template_matches_the_general_serializer(
+    sequence: int, timestamp: float
+) -> None:
+    envelope = {"sequence": sequence, "timestamp": timestamp, "data": None}
+    expected = api.serializePipelineResult(envelope)
+    assert api.serializeEmptyResultEnvelope(sequence, timestamp) == expected
+    assert (
+        msgpack.loads(api.serializeEmptyResultEnvelope(sequence, timestamp)) == envelope
+    )
+
+
+def test_empty_envelope_payloads_are_independent() -> None:
+    first = api.serializeEmptyResultEnvelope(7, 1.0)
+    second = api.serializeEmptyResultEnvelope(8, 2.0)
+
+    assert first is not second
+    assert msgpack.loads(first, raw=False) == {
+        "sequence": 7,
+        "timestamp": 1.0,
+        "data": None,
+    }
+    assert msgpack.loads(second, raw=False) == {
+        "sequence": 8,
+        "timestamp": 2.0,
+        "data": None,
+    }
+
+
+def test_empty_envelope_falls_back_for_unusual_sequences() -> None:
+    for sequence in (-1, -40):
+        envelope = {"sequence": sequence, "timestamp": 3.0, "data": None}
+        assert api.serializeEmptyResultEnvelope(
+            sequence, 3.0
+        ) == api.serializePipelineResult(envelope)
+
+    oversized = {"sequence": 2**64, "timestamp": 3.0, "data": None}
+    with pytest.raises(Exception) as general:
+        api.serializePipelineResult(oversized)
+    with pytest.raises(type(general.value)):
+        api.serializeEmptyResultEnvelope(2**64, 3.0)

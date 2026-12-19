@@ -36,7 +36,12 @@ from ..log import createMessage, err, warn
 from ..stypes import CameraID, Frame, PipelineID, Resolution
 from .camera.synapse_camera import SynapseCamera
 from .global_settings import GlobalSettings
-from .results_api import PipelineResult, parsePipelineResult, serializePipelineResult
+from .results_api import (
+    PipelineResult,
+    parsePipelineResult,
+    serializeEmptyResultEnvelope,
+    serializePipelineResult,
+)
 from .settings_api import (
     CameraSettings,
     PipelineSettings,
@@ -229,9 +234,11 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
             return self._getPublisherLocked(key, typeString)
 
     def setDataValue(self, key: str, value: Any, isMsgpack: bool = False) -> None:
-        if isinstance(value, bytes) and not value:
-            parsed = bytes()
-        elif isinstance(value, (bytes, int, float, str, bool)):
+        if isinstance(value, bytes):
+            # Result envelopes arrive already msgpack-encoded. Parsing them
+            # would allocate an intermediate tree that is immediately discarded.
+            parsed = value
+        elif isinstance(value, (int, float, str, bool)):
             parsed = value
         elif isinstance(value, (list, tuple)):
             parsed = tuple(value)
@@ -296,16 +303,20 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         detections. The envelope carries capture timestamp and sequence number so
         clients can queue unread results and reject stale measurements.
         """
-        envelope = {
-            "sequence": int(self._frameSequence),
-            "timestamp": float(self._frameTimestamp),
-            "data": value,
-        }
-        self.setDataValue(
-            ResultsTopicKey,
-            serializePipelineResult(cast(PipelineResult, envelope)),
-            isMsgpack=True,
-        )
+        if value is None:
+            # No caller data to retain: patch a private copy of an immutable
+            # template, keeping the exact wire format of the general serializer.
+            payload = serializeEmptyResultEnvelope(
+                self._frameSequence, self._frameTimestamp
+            )
+        else:
+            envelope = {
+                "sequence": int(self._frameSequence),
+                "timestamp": float(self._frameTimestamp),
+                "data": value,
+            }
+            payload = serializePipelineResult(cast(PipelineResult, envelope))
+        self.setDataValue(ResultsTopicKey, payload, isMsgpack=True)
         # Only mark the frame as published after the write succeeds, so a
         # failed publish still gets an explicit empty frame from finalization.
         self._resultPublishedThisFrame = True
