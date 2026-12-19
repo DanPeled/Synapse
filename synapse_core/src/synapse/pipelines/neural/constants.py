@@ -17,7 +17,7 @@ DEFAULT_OBJECT_WIDTH = 0.3
 DEFAULT_OBJECT_HEIGHT = 0.3
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CameraFrame:
     """Position of a detection in the camera's optical frame."""
 
@@ -26,7 +26,7 @@ class CameraFrame:
     z: float
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PositionEstimate:
     """Estimated field-space position of a detection."""
 
@@ -42,7 +42,7 @@ class PositionEstimate:
     objectHeight: float
 
 
-@dataclass
+@dataclass(slots=True)
 class NeuralDetection:
     """A single object detected by the neural network."""
 
@@ -54,7 +54,7 @@ class NeuralDetection:
     position3D: Optional[PositionEstimate] = None
 
 
-@dataclass
+@dataclass(slots=True)
 class NeuralResult(PipelineResult):
     """Result published by the neural pipeline."""
 

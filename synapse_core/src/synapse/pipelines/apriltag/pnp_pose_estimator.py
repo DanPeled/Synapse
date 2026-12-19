@@ -4,18 +4,69 @@
 
 import math
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from functools import lru_cache
+from typing import Callable, List, Optional, Tuple
 
 import cv2
 import numpy as np
 from synapse.pipelines.apriltag.apriltag_detector import CameraPoseEstimate
 from synapse.pipelines.apriltag.apriltag_robotpy import AprilTagDetection
 from synapse.pipelines.apriltag.field_loader import TagId
-from wpimath import Pose3d, Rotation3d, Transform3d, Translation3d, units
+from wpimath import Pose3d, Quaternion, Rotation3d, Transform3d, Translation3d, units
+
+_ObjectPointsKey = Tuple[int, float, float, float, float, float, float, float]
+
+
+@lru_cache(maxsize=64)
+def _objectPointsForPose(
+    tagId: TagId,
+    tagSize: float,
+    x: float,
+    y: float,
+    z: float,
+    quaternionW: float,
+    quaternionX: float,
+    quaternionY: float,
+    quaternionZ: float,
+) -> Tuple[Tuple[float, float, float], ...]:
+    """Build the four field-space corners for one stable tag pose."""
+    norm = math.sqrt(
+        quaternionW**2 + quaternionX**2 + quaternionY**2 + quaternionZ**2
+    )
+    if norm == 0:
+        norm = 1.0
+    pose = Pose3d(
+        Translation3d(x, y, z),
+        Rotation3d(
+            Quaternion(
+                quaternionW / norm,
+                quaternionX / norm,
+                quaternionY / norm,
+                quaternionZ / norm,
+            )
+        ),
+    )
+    halfSize = tagSize / 2.0
+    corners = (
+        (0.0, halfSize, -halfSize),
+        (0.0, -halfSize, -halfSize),
+        (0.0, -halfSize, halfSize),
+        (0.0, halfSize, halfSize),
+    )
+    return tuple(
+        tuple(
+            wpilibTranslationToOpenCv(
+                (
+                    pose + Transform3d(Translation3d(*corner), Rotation3d())
+                ).translation()
+            )
+        )
+        for corner in corners
+    )
 
 
 class PnPPoseEstimator:
-    @dataclass
+    @dataclass(slots=True)
     class Config:
         tagSize: units.meters
         cameraMatrix: np.ndarray
@@ -29,6 +80,7 @@ class PnPPoseEstimator:
         self,
         tagPose: Pose3d,
         tagSize: units.meters,
+        tagId: TagId,
     ) -> List:
         """Return field corners in upstream AprilTag order.
 
@@ -36,21 +88,21 @@ class PnPPoseEstimator:
         top-left. In WPILib tag-local coordinates, +Y points left and +Z points
         up, so bottom-left is at positive local Y and negative local Z.
         """
-        halfSize = tagSize / 2.0
-        corners = (
-            (0.0, halfSize, -halfSize),
-            (0.0, -halfSize, -halfSize),
-            (0.0, -halfSize, halfSize),
-            (0.0, halfSize, halfSize),
-        )
-        return [
-            wpilibTranslationToOpenCv(
-                (
-                    tagPose + Transform3d(Translation3d(*corner), Rotation3d())
-                ).translation()
+        translation = tagPose.translation()
+        quaternion = tagPose.rotation().getQuaternion()
+        return list(
+            _objectPointsForPose(
+                tagId,
+                float(tagSize),
+                translation.X(),
+                translation.Y(),
+                translation.Z(),
+                quaternion.W(),
+                quaternion.X(),
+                quaternion.Y(),
+                quaternion.Z(),
             )
-            for corner in corners
-        ]
+        )
 
     def setConfig(self, config: Config) -> None:
         self.config = config
@@ -72,7 +124,9 @@ class PnPPoseEstimator:
             if tagPose is None:
                 continue
 
-            objectPoints.extend(self.__getObjectPoints(tagPose, self.config.tagSize))
+            objectPoints.extend(
+                self.__getObjectPoints(tagPose, self.config.tagSize, tag.tagID)
+            )
 
             imagePoints.extend(tag.corners)
 

@@ -77,7 +77,7 @@ class ColorDetectSettings(PipelineSettings):
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class ColorDetection:
     """
     Represents a single color detection result.
@@ -93,7 +93,7 @@ class ColorDetection:
     area: float
 
 
-@dataclass
+@dataclass(slots=True)
 class ColorResult(PipelineResult):
     """
     Holds all color detections for a single frame.

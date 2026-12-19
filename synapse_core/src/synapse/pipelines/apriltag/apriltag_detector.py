@@ -180,15 +180,25 @@ class AprilTagDetector(ABC):
         pass
 
 
-def _tagBorderPoints(tag: AprilTagDetection) -> np.ndarray:
-    """Return the four tag corners as one contiguous OpenCV polygon."""
+def _fillTagBorderPoints(tag: AprilTagDetection, points: np.ndarray) -> np.ndarray:
+    """Fill a reusable (4, 2) buffer with one tag's corners."""
     corners = tag.corners
-    points = np.empty((4, 2), dtype=np.int32)
     points[0, 0], points[0, 1] = round(corners[0]), round(corners[1])
     points[1, 0], points[1, 1] = round(corners[2]), round(corners[3])
     points[2, 0], points[2, 1] = round(corners[4]), round(corners[5])
     points[3, 0], points[3, 1] = round(corners[6]), round(corners[7])
     return points
+
+
+def _tagBorderContours(tags: Sequence[AprilTagDetection]) -> List[np.ndarray]:
+    """Build one contiguous points array and return per-tag views into it."""
+    # OpenCV accepts non-owning ndarray views, so this replaces one allocation
+    # per tag with a single allocation per draw call. The buffer is bounded by
+    # the number of detections already produced for this frame.
+    points = np.empty((len(tags), 4, 2), dtype=np.int32)
+    for index, tag in enumerate(tags):
+        _fillTagBorderPoints(tag, points[index])
+    return [points[index] for index in range(len(tags))]
 
 
 def drawTagBorders(
@@ -198,7 +208,8 @@ def drawTagBorders(
     thickness: int = 2,
 ) -> None:
     """Draw all tag borders with one OpenCV call."""
-    contours = [_tagBorderPoints(tag) for tag in tags]
+    tagList = tags if isinstance(tags, Sequence) else list(tags)
+    contours = _tagBorderContours(tagList)
     if contours:
         cv2.polylines(img, contours, True, color, thickness)
 
