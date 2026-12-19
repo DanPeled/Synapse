@@ -289,7 +289,10 @@ def serializeEmptyResultEnvelope(sequence: int, timestamp: float) -> bytes:
     """
     if sequence < 0 or sequence > _MAX_UINT64:
         return serializePipelineResult(
-            {"sequence": sequence, "timestamp": timestamp, "data": None}
+            cast(
+                PipelineResult,
+                {"sequence": sequence, "timestamp": timestamp, "data": None},
+            )
         )
 
     width = _sequenceWidth(sequence)
