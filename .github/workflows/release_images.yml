@@ -132,17 +132,36 @@ jobs:
           swap-storage: true
 
       # Armbian forces NEEDS_BINFMT=yes for image builds and verifies it with
-      # `arch-test <arch>`. Its own update-binfmts calls cannot register
-      # interpreters from inside the build container, so register them on the
-      # runner host first. Without this, every cross-arch Armbian job fails at
-      # "arch-test: not supported on this machine/kernel".
+      # `arch-test <arch>`. When building on x86 runners we register handlers on
+      # the host first; native ARM runners can skip this slow emulation path.
       - name: Set up QEMU binfmt handlers
-        if: matrix.platform != 'overlay'
+        if: matrix.qemu
         uses: docker/setup-qemu-action@v3
 
       - name: Install host build dependencies
         if: matrix.setup != ''
         run: bash "synapse_imager/${{ matrix.setup }}"
+
+      - name: Install image customization tools
+        if: matrix.platform != 'overlay'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xz-utils cloud-guest-utils e2fsprogs fdisk util-linux curl
+          if [ "${{ matrix.qemu }}" = "true" ]; then
+            sudo apt-get install -y qemu-user-static binfmt-support
+          fi
+
+      - name: Show target architecture
+        run: uname -m
+
+      - name: Cache prebuilt base image
+        if: matrix.platform != 'overlay'
+        uses: actions/cache@v4
+        with:
+          path: .image-build/base-images
+          key: image-base-${{ matrix.target }}-${{ hashFiles('synapse_imager/*/build.sh') }}
+          restore-keys: |
+            image-base-${{ matrix.target }}-
 
       - uses: actions/download-artifact@v4
         with:
@@ -153,6 +172,7 @@ jobs:
         env:
           SYNAPSE_VERSION: ${{ needs.prepare.outputs.version }}
           OUT_DIR: ${{ github.workspace }}/out
+          BASE_CACHE_DIR: ${{ github.workspace }}/.image-build/base-images
         run: |
           wheel="$(ls -1 dist/*.whl | head -n 1)"
           SYNAPSE_WHEEL="$wheel" python3 synapse_imager/platforms.py build "${{ matrix.target }}"
