@@ -103,9 +103,11 @@ def test_concurrent_empty_results_do_not_share_buffers() -> None:
 
     def publish(cameraIndex: int) -> None:
         pipeline = pipelines[cameraIndex]
-        pipeline.setDataValue = lambda key, value, **kwargs: published[
-            cameraIndex
-        ].append(value)
+
+        def capture(key: str, value: object, isMsgpack: bool = False) -> None:
+            published[cameraIndex].append(value)  # type: ignore[arg-type]
+
+        pipeline.setDataValue = capture  # type: ignore[method-assign]
         start.wait()
         firstSequence = cameraIndex * 1000
         for sequence in range(firstSequence, firstSequence + framesPerCamera):

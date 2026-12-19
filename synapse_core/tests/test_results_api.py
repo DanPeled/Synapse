@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from math import radians
 
 import msgpack
+from typing import cast
+
 import pytest
 import wpimath as geometry
 from synapse.core import results_api as api
@@ -272,7 +274,7 @@ def test_empty_envelope_template_matches_the_general_serializer(
     sequence: int, timestamp: float
 ) -> None:
     envelope = {"sequence": sequence, "timestamp": timestamp, "data": None}
-    expected = api.serializePipelineResult(envelope)
+    expected = api.serializePipelineResult(cast(api.PipelineResult, envelope))
     assert api.serializeEmptyResultEnvelope(sequence, timestamp) == expected
     assert (
         msgpack.loads(api.serializeEmptyResultEnvelope(sequence, timestamp)) == envelope
@@ -301,10 +303,10 @@ def test_empty_envelope_falls_back_for_unusual_sequences() -> None:
         envelope = {"sequence": sequence, "timestamp": 3.0, "data": None}
         assert api.serializeEmptyResultEnvelope(
             sequence, 3.0
-        ) == api.serializePipelineResult(envelope)
+        ) == api.serializePipelineResult(cast(api.PipelineResult, envelope))
 
     oversized = {"sequence": 2**64, "timestamp": 3.0, "data": None}
     with pytest.raises(Exception) as general:
-        api.serializePipelineResult(oversized)
+        api.serializePipelineResult(cast(api.PipelineResult, oversized))
     with pytest.raises(type(general.value)):
         api.serializeEmptyResultEnvelope(2**64, 3.0)
