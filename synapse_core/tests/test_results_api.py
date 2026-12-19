@@ -5,10 +5,9 @@
 
 from dataclasses import dataclass
 from math import radians
-
-import msgpack
 from typing import cast
 
+import msgpack
 import pytest
 import wpimath as geometry
 from synapse.core import results_api as api
