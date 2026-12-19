@@ -15,7 +15,8 @@ import ipaddress
 import json
 import platform
 import socket
-from typing import Any, Dict, List, Tuple
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 import psutil
 import synapse.log as log
@@ -78,6 +79,14 @@ class UDPDeviceResponder:
         self.team_number = team_number
         self.version = version
         self.ping_message = ping_message
+        # Small TTL cache to avoid rebuilding network/static info on every packet.
+        # This keeps discovery responsive under bursts while still picking up
+        # interface/address changes quickly.
+        self._cacheTtlSeconds = 1.0
+        self._cachedAddresses: List[str] = []
+        self._addressesCachedAt = 0.0
+        self._staticCachedAt = 0.0
+        self._cachedStatic: Dict[str, Any] = {}
 
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -86,18 +95,35 @@ class UDPDeviceResponder:
 
         log.info(f"[UDPDeviceResponder] Listening on port {self.port}")
 
+    def _getAddressesCached(self, now: Optional[float] = None) -> List[str]:
+        if now is None:
+            now = time.monotonic()
+        if now - self._addressesCachedAt >= self._cacheTtlSeconds:
+            self._cachedAddresses = _localIPv4Addresses()
+            self._addressesCachedAt = now
+        return list(self._cachedAddresses)
+
+    def _getStaticCached(self, now: Optional[float] = None) -> Dict[str, Any]:
+        if now is None:
+            now = time.monotonic()
+        if now - self._staticCachedAt >= self._cacheTtlSeconds or not self._cachedStatic:
+            self._cachedStatic = {
+                "hostname": platform.node(),
+                "nickname": self.nickname,
+                "team_number": self.team_number,
+                "version": self.version,
+                "username": self.user,
+                "directLink": Platform.supportsUsbGadget(),
+            }
+            self._staticCachedAt = now
+        return dict(self._cachedStatic)
+
     def buildResponse(self, sender: str = "") -> Dict[str, Any]:
-        addresses = _localIPv4Addresses()
-        response: Dict[str, Any] = {
-            "ip": chooseReplyAddress(sender, addresses),
-            "addresses": addresses,
-            "hostname": platform.node(),
-            "nickname": self.nickname,
-            "team_number": self.team_number,
-            "version": self.version,
-            "username": self.user,
-            "directLink": Platform.supportsUsbGadget(),
-        }
+        now = time.monotonic()
+        addresses = self._getAddressesCached(now)
+        response = self._getStaticCached(now)
+        response["ip"] = chooseReplyAddress(sender, addresses)
+        response["addresses"] = addresses
         return response
 
     def handlePacket(self, data: bytes, addr: Tuple[str, int]):
