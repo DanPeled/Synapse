@@ -111,6 +111,7 @@ class NetworkingManager:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
+        self._op_lock = threading.Lock()
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._current: Optional[StaticAddress] = None
@@ -390,19 +391,39 @@ class NetworkingManager:
                 err(f"Networking thread error: {e}")
 
     def _startWorkerLocked(self, address: StaticAddress) -> None:
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._networkLoop,
-            args=(address,),
-            daemon=True,
-        )
-        self._thread.start()
+        """Start the fallback worker. Name kept for compatibility; does not
+        require the state lock to be held and never performs blocking joins."""
+        with self._lock:
+            self._stop_event.clear()
+            self._thread = threading.Thread(
+                target=self._networkLoop,
+                args=(address,),
+                daemon=True,
+            )
+            self._thread.start()
 
     def _stopWorkerLocked(self) -> None:
-        if self._thread and self._thread.is_alive():
+        """Stop the fallback worker. Name kept for compatibility.
+
+        The join runs outside the shared state lock so hot/control paths do not
+        block on a worker thread while holding ``self._lock``.
+        """
+        with self._lock:
+            thread = self._thread
+            if thread is None:
+                return
             self._stop_event.set()
-            self._thread.join(timeout=5)
-        self._thread = None
+
+        if thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=5)
+
+        with self._lock:
+            if self._thread is thread:
+                self._thread = None
+
+    def _snapshotState(self) -> tuple[Optional[StaticAddress], Optional[str]]:
+        with self._lock:
+            return self._current, self._backend
 
     # ------------------------
     # Public API
@@ -410,22 +431,26 @@ class NetworkingManager:
 
     def setStaticAddress(self, address: StaticAddress) -> bool:
         """Add or replace the static address while keeping DHCP enabled."""
-        with self._lock:
+        with self._op_lock:
+            # Stop any fallback worker before mutating system config. The join
+            # happens outside the shared state lock.
             self._stopWorkerLocked()
+
+            previous, previous_backend = self._snapshotState()
             backend = self._detectBackend()
 
             # NetworkManager and netplan replace the address they manage, but
             # `ip addr add` would fail with "File exists" when only the prefix
             # changed, so remove the old address first on that path.
-            previous = self._current
-            if previous is not None and previous != address and self._backend == "ip":
+            if previous is not None and previous != address and previous_backend == "ip":
                 try:
                     self._removeIpAddress(previous)
                 except NetworkCommandError as e:
                     err(f"Failed to remove previous static IP {previous.cidr}: {e}")
 
-            self._current = None
-            self._backend = None
+            with self._lock:
+                self._current = None
+                self._backend = None
 
             try:
                 if backend == "networkmanager":
@@ -442,8 +467,9 @@ class NetworkingManager:
                 )
                 return False
 
-            self._backend = backend
-            self._current = address
+            with self._lock:
+                self._backend = backend
+                self._current = address
             info(
                 f"Static IP {address.cidr} added on {address.interface}; "
                 "DHCP remains enabled"
@@ -452,11 +478,10 @@ class NetworkingManager:
 
     def removeStaticAddress(self) -> bool:
         """Remove the managed static address without touching DHCP."""
-        with self._lock:
+        with self._op_lock:
             self._stopWorkerLocked()
 
-            current = self._current
-            backend = self._backend
+            current, backend = self._snapshotState()
             if current is None:
                 return True
 
@@ -471,15 +496,20 @@ class NetworkingManager:
                 err(f"Failed to remove static IP {current.cidr}: {e}")
                 return False
 
-            self._current = None
-            self._backend = None
+            with self._lock:
+                if self._current == current and self._backend == backend:
+                    self._current = None
+                    self._backend = None
             info(f"Static IP {current.cidr} removed from {current.interface}")
             return True
 
     def close(self) -> None:
         """Shutdown the manager cleanly."""
-        with self._lock:
+        with self._op_lock:
             self._stopWorkerLocked()
+            with self._lock:
+                self._current = None
+                self._backend = None
         info("NetworkingManager shut down")
 
 

@@ -45,19 +45,32 @@ class SystemdServiceLogStreamer:
         channel = self._openChannel(self._buildJournalctlCommand())
         assert channel is not None
 
-        buffer: str = ""
+        buffer = bytearray()
 
         try:
             while True:
                 if channel.recv_ready():
-                    data: str = channel.recv(4096).decode(errors="replace")
-                    buffer += data
+                    data = channel.recv(4096)
+                    if data:
+                        buffer.extend(data)
 
-                    while "\n" in buffer:
-                        line, buffer = buffer.split("\n", 1)
-                        yield line
+                        while True:
+                            newline_index = buffer.find(b"\n")
+                            if newline_index < 0:
+                                break
+                            line = buffer[:newline_index].decode(errors="replace")
+                            del buffer[: newline_index + 1]
+                            yield line
 
                 elif channel.exit_status_ready():
+                    # Drain any bytes already buffered after the process exits.
+                    while True:
+                        newline_index = buffer.find(b"\n")
+                        if newline_index < 0:
+                            break
+                        line = buffer[:newline_index].decode(errors="replace")
+                        del buffer[: newline_index + 1]
+                        yield line
                     break
                 else:
                     time.sleep(0.05)
