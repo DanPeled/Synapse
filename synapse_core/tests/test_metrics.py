@@ -7,6 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, mock_open, patch
 
+from synapse.hardware.macos_hid_temperature import readCpuTemperature
 from synapse.hardware.metrics import (
     LinuxCmds,
     MetricsManager,
@@ -98,6 +99,40 @@ class TestPlatformDetection(unittest.TestCase):
             patch.object(Platform, "isLinux", return_value=False),
         ):
             self.assertEqual(Platform.getCpuTemperaturePaths(), ())
+
+    def test_cpu_temperature_uses_macos_hid_sensors(self):
+        with (
+            patch.object(Platform, "isMac", return_value=True),
+            patch(
+                "synapse.hardware.macos_hid_temperature.readCpuTemperature",
+                return_value=42.5,
+            ) as mock_read,
+        ):
+            self.assertEqual(Platform.getCpuTemperature(), 42.5)
+        mock_read.assert_called_once_with()
+
+    def test_cpu_temperature_reads_sysfs_path(self):
+        with (
+            patch.object(Platform, "isMac", return_value=False),
+            patch.object(
+                Platform,
+                "getCpuTemperaturePaths",
+                return_value=("/sys/class/thermal/thermal_zone0/temp",),
+            ),
+            patch("builtins.open", mock_open(read_data="52500")),
+        ):
+            self.assertEqual(Platform.getCpuTemperature(), 52.5)
+
+    def test_cpu_temperature_degrades_on_unsupported_platform(self):
+        with (
+            patch.object(Platform, "isMac", return_value=False),
+            patch.object(Platform, "getCpuTemperaturePaths", return_value=()),
+        ):
+            self.assertEqual(Platform.getCpuTemperature(), 0.0)
+
+    def test_macos_hid_temperature_is_noop_off_macos(self):
+        with patch("synapse.hardware.macos_hid_temperature.sys.platform", "linux"):
+            self.assertEqual(readCpuTemperature(), 0.0)
 
 
 class TestShellExec(unittest.TestCase):
@@ -209,7 +244,10 @@ class TestMetricsManager(unittest.TestCase):
 
     def test_getTemp_without_psutil_sensors(self):
         # macOS builds of psutil do not expose sensors_temperatures at all.
-        with patch("synapse.hardware.metrics.psutil", new=SimpleNamespace()):
+        with (
+            patch("synapse.hardware.metrics.psutil", new=SimpleNamespace()),
+            patch.object(Platform, "getCpuTemperature", return_value=0.0),
+        ):
             self.assertEqual(self.metrics.getCpuTemp(), 0.0)
 
     @patch("synapse.hardware.metrics.psutil.sensors_temperatures", create=True)
@@ -218,17 +256,28 @@ class TestMetricsManager(unittest.TestCase):
         with patch.object(Platform, "isMac", return_value=True):
             self.assertEqual(self.metrics.getCpuTemp(), 61.0)
 
+    def test_getTemp_uses_platform_fallback_when_psutil_is_missing(self):
+        with (
+            patch("synapse.hardware.metrics.psutil", new=SimpleNamespace()),
+            patch.object(
+                Platform, "getCpuTemperature", return_value=47.0
+            ) as mock_platform_temp,
+        ):
+            self.assertEqual(self.metrics.getCpuTemp(), 47.0)
+        mock_platform_temp.assert_called_once_with()
+
     def test_getTemp_on_macos_degrades_gracefully(self):
         with (
             patch("synapse.hardware.metrics.psutil", new=SimpleNamespace()),
             patch.object(Platform, "isMac", return_value=True),
-            patch.object(Platform, "getCpuTemperaturePaths", return_value=()),
+            patch.object(Platform, "getCpuTemperature", return_value=0.0),
         ):
             self.assertEqual(self.metrics.getCpuTemp(), 0.0)
 
     def test_getTemp_uses_platform_sysfs_fallback(self):
         with (
             patch("synapse.hardware.metrics.psutil", new=SimpleNamespace()),
+            patch.object(Platform, "isMac", return_value=False),
             patch.object(
                 Platform,
                 "getCpuTemperaturePaths",

@@ -144,6 +144,36 @@ class Platform(Enum):
         return ()
 
     @classmethod
+    def getCpuTemperature(cls) -> float:
+        """Return a platform-owned CPU temperature fallback in Celsius.
+
+        Generic psutil sensors are handled by :class:`MetricsManager`; this
+        method only owns sources tied to a specific OS. macOS reads the
+        unprivileged IOHID temperature sensors, while Linux reads the sysfs
+        paths returned by :meth:`getCpuTemperaturePaths`. Unsupported hosts
+        return ``0.0``.
+        """
+        if cls.isMac():
+            from synapse.hardware.macos_hid_temperature import readCpuTemperature
+
+            return readCpuTemperature()
+
+        for path in cls.getCpuTemperaturePaths():
+            temperature = cls.readTemperatureFile(path)
+            if temperature > 0.0:
+                return temperature
+        return 0.0
+
+    @staticmethod
+    def readTemperatureFile(path: str) -> float:
+        """Read a millidegree sysfs temperature file, or return ``0.0``."""
+        try:
+            with open(path) as file:
+                return int(file.read().strip()) / 1000.0
+        except (OSError, ValueError):
+            return 0.0
+
+    @classmethod
     def supportsUsbGadget(cls) -> bool:
         """Whether this platform can act as a USB device (gadget).
 
@@ -399,14 +429,9 @@ class MetricsManager:
             except Exception:
                 pass
 
-        # Platform-owned fallbacks keep sysfs paths out of the metrics code and
-        # return an empty tuple on hosts (Windows/macOS) without them.
-        for path in Platform.getCpuTemperaturePaths():
-            temperature = self._read_temp_sys(path)
-            if temperature > 0.0:
-                return temperature
-
-        return 0.0
+        # All OS-specific sources live on Platform, so metrics collection stays
+        # platform-agnostic and degrades to 0.0 on unsupported hosts.
+        return Platform.getCpuTemperature()
 
     def getNpuUsage(self) -> float:
         if Platform.isRK3588():
@@ -432,10 +457,3 @@ class MetricsManager:
                 except Exception:
                     return -1
         return 0
-
-    def _read_temp_sys(self, path: str) -> float:
-        try:
-            with open(path) as f:
-                return int(f.read().strip()) / 1000.0
-        except Exception:
-            return 0.0
