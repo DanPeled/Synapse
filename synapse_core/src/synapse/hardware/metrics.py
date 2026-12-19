@@ -128,6 +128,22 @@ class Platform(Enum):
         return Path("/usr/local/frc/bin/frcRunRobot.sh").exists()
 
     @classmethod
+    def getCpuTemperaturePaths(cls) -> tuple[str, ...]:
+        """Return sysfs temperature files owned by this platform.
+
+        Keeping the platform-to-path mapping on :class:`Platform` lets metrics
+        collection stay platform-agnostic and avoids probing Linux-only files
+        on hosts such as Windows and macOS.
+        """
+        if cls.isRaspberryPi():
+            return ("/sys/class/thermal/thermal_zone0/temp",)
+        if cls.isRK3588():
+            return ("/sys/class/thermal/thermal_zone1/temp",)
+        if cls.isLinux():
+            return ("/sys/class/thermal/thermal_zone0/temp",)
+        return ()
+
+    @classmethod
     def supportsUsbGadget(cls) -> bool:
         """Whether this platform can act as a USB device (gadget).
 
@@ -371,22 +387,24 @@ class MetricsManager:
         return psutil.disk_usage(".").percent
 
     def getCpuTemp(self) -> float:
-        if not Platform.isLinux():
-            return 0.0
+        # psutil only ships sensors_temperatures on some builds/platforms, so
+        # treat it as an optional capability instead of assuming it exists.
+        sensorsTemperatures = getattr(psutil, "sensors_temperatures", None)
+        if sensorsTemperatures is not None:
+            try:
+                temps = sensorsTemperatures()
+                for label in ("cpu-thermal", "thermal_zone0", "coretemp"):
+                    if label in temps and temps[label]:
+                        return float(temps[label][0].current)
+            except Exception:
+                pass
 
-        try:
-            temps = psutil.sensors_temperatures()
-            for label in ("cpu-thermal", "thermal_zone0", "coretemp"):
-                if label in temps and temps[label]:
-                    return float(temps[label][0].current)
-        except Exception:
-            pass
-
-        # Fallback for Pi/RK platforms
-        if Platform.isRaspberryPi():
-            return self._read_temp_sys("/sys/class/thermal/thermal_zone0/temp")
-        if Platform.isRK3588():
-            return self._read_temp_sys("/sys/class/thermal/thermal_zone1/temp")
+        # Platform-owned fallbacks keep sysfs paths out of the metrics code and
+        # return an empty tuple on hosts (Windows/macOS) without them.
+        for path in Platform.getCpuTemperaturePaths():
+            temperature = self._read_temp_sys(path)
+            if temperature > 0.0:
+                return temperature
 
         return 0.0
 
