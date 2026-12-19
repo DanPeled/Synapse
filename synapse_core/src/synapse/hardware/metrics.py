@@ -128,6 +128,52 @@ class Platform(Enum):
         return Path("/usr/local/frc/bin/frcRunRobot.sh").exists()
 
     @classmethod
+    def getCpuTemperaturePaths(cls) -> tuple[str, ...]:
+        """Return sysfs temperature files owned by this platform.
+
+        Keeping the platform-to-path mapping on :class:`Platform` lets metrics
+        collection stay platform-agnostic and avoids probing Linux-only files
+        on hosts such as Windows and macOS.
+        """
+        if cls.isRaspberryPi():
+            return ("/sys/class/thermal/thermal_zone0/temp",)
+        if cls.isRK3588():
+            return ("/sys/class/thermal/thermal_zone1/temp",)
+        if cls.isLinux():
+            return ("/sys/class/thermal/thermal_zone0/temp",)
+        return ()
+
+    @classmethod
+    def getCpuTemperature(cls) -> float:
+        """Return a platform-owned CPU temperature fallback in Celsius.
+
+        Generic psutil sensors are handled by :class:`MetricsManager`; this
+        method only owns sources tied to a specific OS. macOS reads the
+        unprivileged IOHID temperature sensors, while Linux reads the sysfs
+        paths returned by :meth:`getCpuTemperaturePaths`. Unsupported hosts
+        return ``0.0``.
+        """
+        if cls.isMac():
+            from synapse.hardware.macos_hid_temperature import readCpuTemperature
+
+            return readCpuTemperature()
+
+        for path in cls.getCpuTemperaturePaths():
+            temperature = cls.readTemperatureFile(path)
+            if temperature > 0.0:
+                return temperature
+        return 0.0
+
+    @staticmethod
+    def readTemperatureFile(path: str) -> float:
+        """Read a millidegree sysfs temperature file, or return ``0.0``."""
+        try:
+            with open(path) as file:
+                return int(file.read().strip()) / 1000.0
+        except (OSError, ValueError):
+            return 0.0
+
+    @classmethod
     def supportsUsbGadget(cls) -> bool:
         """Whether this platform can act as a USB device (gadget).
 
@@ -371,24 +417,21 @@ class MetricsManager:
         return psutil.disk_usage(".").percent
 
     def getCpuTemp(self) -> float:
-        if not Platform.isLinux():
-            return 0.0
+        # psutil only ships sensors_temperatures on some builds/platforms, so
+        # treat it as an optional capability instead of assuming it exists.
+        sensorsTemperatures = getattr(psutil, "sensors_temperatures", None)
+        if sensorsTemperatures is not None:
+            try:
+                temps = sensorsTemperatures()
+                for label in ("cpu-thermal", "thermal_zone0", "coretemp"):
+                    if label in temps and temps[label]:
+                        return float(temps[label][0].current)
+            except Exception:
+                pass
 
-        try:
-            temps = psutil.sensors_temperatures()
-            for label in ("cpu-thermal", "thermal_zone0", "coretemp"):
-                if label in temps and temps[label]:
-                    return float(temps[label][0].current)
-        except Exception:
-            pass
-
-        # Fallback for Pi/RK platforms
-        if Platform.isRaspberryPi():
-            return self._read_temp_sys("/sys/class/thermal/thermal_zone0/temp")
-        if Platform.isRK3588():
-            return self._read_temp_sys("/sys/class/thermal/thermal_zone1/temp")
-
-        return 0.0
+        # All OS-specific sources live on Platform, so metrics collection stays
+        # platform-agnostic and degrades to 0.0 on unsupported hosts.
+        return Platform.getCpuTemperature()
 
     def getNpuUsage(self) -> float:
         if Platform.isRK3588():
@@ -414,10 +457,3 @@ class MetricsManager:
                 except Exception:
                     return -1
         return 0
-
-    def _read_temp_sys(self, path: str) -> float:
-        try:
-            with open(path) as f:
-                return int(f.read().strip()) / 1000.0
-        except Exception:
-            return 0.0
