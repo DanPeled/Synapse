@@ -60,6 +60,78 @@ def test_frame_envelope_contains_sequence_and_timestamp() -> None:
     assert envelope == {"sequence": 7, "timestamp": 12.5, "data": None}
 
 
+def test_empty_result_uses_the_pre_serialized_envelope() -> None:
+    pipeline = DummyPipeline()
+    pipeline._beginFrame(12.5, 7)
+
+    with (
+        patch("synapse.core.pipeline.serializePipelineResult") as serialize,
+        patch.object(pipeline, "setDataValue") as setDataValue,
+    ):
+        pipeline.setResults(None)
+
+    serialize.assert_not_called()
+    published = setDataValue.call_args.args[1]
+    assert isinstance(published, bytes)
+    assert msgpack.loads(published, raw=False) == {
+        "sequence": 7,
+        "timestamp": 12.5,
+        "data": None,
+    }
+
+
+def test_pre_encoded_results_are_not_parsed_again() -> None:
+    pipeline = DummyPipeline()
+    ws = MagicMock()
+    ws.hasClients = False
+
+    with (
+        patch.object(WebSocketServer, "kInstance", ws),
+        patch("synapse.core.pipeline.parsePipelineResult") as parse,
+        patch.object(pipeline, "setDataValue", wraps=pipeline.setDataValue),
+    ):
+        pipeline.setDataValue("results", b"\x81\xa1a\x01", isMsgpack=True)
+
+    parse.assert_not_called()
+
+
+def test_concurrent_empty_results_do_not_share_buffers() -> None:
+    pipelines = [DummyPipeline() for _ in range(2)]
+    published: list[list[bytes]] = [[], []]
+    start = threading.Barrier(2)
+    framesPerCamera = 200
+
+    def publish(cameraIndex: int) -> None:
+        pipeline = pipelines[cameraIndex]
+
+        def capture(key: str, value: object, isMsgpack: bool = False) -> None:
+            published[cameraIndex].append(value)  # type: ignore[arg-type]
+
+        pipeline.setDataValue = capture  # type: ignore[method-assign]
+        start.wait()
+        firstSequence = cameraIndex * 1000
+        for sequence in range(firstSequence, firstSequence + framesPerCamera):
+            pipeline._beginFrame(float(sequence), sequence)
+            pipeline._finalizeFrameResult()
+
+    threads = [threading.Thread(target=publish, args=(index,)) for index in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+
+    for cameraIndex in range(2):
+        firstSequence = cameraIndex * 1000
+        assert len(published[cameraIndex]) == framesPerCamera
+        for sequence, payload in enumerate(published[cameraIndex], start=firstSequence):
+            assert msgpack.loads(payload, raw=False) == {
+                "sequence": sequence,
+                "timestamp": float(sequence),
+                "data": None,
+            }
+
+
 def test_failed_result_publish_is_retried_as_an_empty_frame() -> None:
     pipeline = DummyPipeline()
     pipeline._beginFrame(1.0, 3)
