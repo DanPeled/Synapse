@@ -1,152 +1,153 @@
-# Runtime performance profile (CPython, FRC-focused)
+# Runtime performance profile (runtime/core only, CPython, FRC-focused)
 
 **Date:** 2026-12-19  
-**Branch:** `perf/runtime-profile-docs` (from `main` after PRs #340-#343 merged)  
-**Scope:** runtime hot paths that affect camera FPS, end-to-end latency, and memory use on real FRC robots.  
-**Constraints honored:** no feature/data/accuracy loss, preserve pose timestamps/semantics, keep Python 3.11-3.13 + Windows/Linux/macOS + x86-64/ARM64, no new deps/compilation/platform-specific code.
+**Branch:** `perf/runtime-profile-docs` (from `main`, includes merged #340-#343)  
+**Scope:** Synapse **runtime/core** frame path (capture -> worker loop -> publish/telemetry -> stream output), not pipeline algorithm internals.  
+**Constraints:** preserve behavior/data/timestamps/accuracy, newest-frame semantics, cross-platform (Windows/Linux/macOS, x86-64/ARM64), Python 3.11-3.13, no new deps/compilation/platform-specific code.
 
 ## Method
 
-- Existing CPU microbenchmarks: `scripts/benchmark_runtime_hotpaths.py` (synthetic frames, CPU-only; excludes camera I/O and network publish).
+- Code-path review (runtime): `synapse_core/src/synapse/core/runtime_handler.py`, `camera_handler.py`, `camera/camera_handle.py`, `camera/synapse_camera.py`, `pipeline.py` (base runtime contract), `performance.py`, `results_api.py`, `pipeline_handler.py`.
+- Existing CPU microbenchmarks (synthetic, CPU-only; excludes camera I/O and network sinks): `scripts/benchmark_runtime_hotpaths.py`.
 - Existing `cProfile` wrapper: `scripts/profile_runtime_hotpaths.py`.
-- Targeted micro-measurements with `timeit` for merged optimizations (same machine, CPython 3.12, macOS dev host; **ARM64 robot values will differ, direction should hold**).
-- Static code-path review of the real frame path: `CameraHandler` -> `RuntimeManager` worker -> `Pipeline.processFrame()` / result publish -> stream publish lane.
+- Targeted `timeit` measurements for runtime operations.
 
-Commands (local venv, source on PYTHONPATH):
+Commands:
 
 ```bash
 PYTHONPATH=synapse_core/src:synapse_net/src:synapse_installer/src:synapse_sim/src:synapse_ui/out \
   .venv/bin/python scripts/benchmark_runtime_hotpaths.py --batches 5 --per-batch 200 --json
 
 PYTHONPATH=synapse_core/src:synapse_net/src:synapse_installer/src:synapse_sim/src:synapse_ui/out \
-  .venv/bin/python scripts/profile_runtime_hotpaths.py --batches 3 --per-batch 100 --top 25
+  .venv/bin/python scripts/profile_runtime_hotpaths.py --iterations 300 --limit 20
 ```
 
-## Baseline measurements (current `main`)
+Measured on macOS dev host, CPython 3.12. Absolute numbers will differ on FRC ARM64/Linux targets; use for direction and prioritize on-robot validation.
 
-### CPU microbenchmarks (`benchmark_runtime_hotpaths.py`)
+## Runtime frame path (what runs per frame)
 
-| Benchmark | Median (us) | Notes |
+1. **Capture thread** (`CameraHandle._frameGrabberLoop`): waits for a free buffer (3-buffer pool), grabs into buffer without frame mutex, drops stale queued frame when behind (newest-frame), wakes consumer.
+2. **Camera worker** (`RuntimeManager.processCamera`): `grabFrame()` waits up to 20ms on a condition (bounded), returns leased buffer + capture timestamp/latency; bad/empty frames are skipped.
+3. **Runtime processing** (`_processAndPublishFrame`): refresh cached FPS limit after mode-generation change, record FPS window, lookup pipeline binding/instance, apply camera orientation fixture (`_fixtureFrameForPipeline`), run pipeline frame contract (`_beginFrame` -> `processFrame` -> `handleResults` -> `_finalizeFrameResult`), send latency (throttled to 1s), publish stream frame, record performance stats, release lease.
+4. **Result publication** (pipeline base): `setResults()` wraps in sequence/timestamp envelope; empty result uses pre-serialized template (`serializeEmptyResultEnvelope`); NT/websocket publish paths are guarded/coalesced.
+5. **Stream publish** (`CameraHandler.publishFrame` -> `_PublishLane`): bounded 1-slot newest-frame mailbox, producer copies into pooled buffer (`enqueue`) or transfers borrowed camera lease (`enqueueBorrowed`); publisher thread resizes/writes to CSCore sink.
+6. **Telemetry/control**: NT/websocket latency/perf messages throttled/coalesced; camera scan thread uses device-signature/adaptive polling; config saves are debounced to a background worker.
+
+## Measured runtime costs (synthetic)
+
+| Runtime operation | Median | Notes |
 |---|---:|---|
-| `settings_lookup` | 0.97 | dict/setting access overhead is negligible. |
-| `pipeline_get_resolution` | 0.22 | cached/cheap. |
-| `pipeline_process_runtime_calls` | 3.18 | runtime dispatch overhead only (no real processing). |
-| `apriltag_filter` | 1.49 | small. |
-| `color_create_mask` | 504.06 | HSV threshold + morphology dominates color path. |
-| `color_process_frame` | 686.05 | full synthetic 640x480 frame (mask + contours + draw/publish bookkeeping). |
-| `color_no_detections` | 640.56 | almost same as normal: work is in mask/contours, not detection count. |
-| `yolo_draw_detections` | 144.72 | drawing/overlay only (no model inference). |
-| `publish_lane_enqueue` | 2.57 | bounded newest-frame handoff (copy into pooled buffer) is cheap. |
-| `publish_lane_enqueue_borrowed` | 0.31 | borrowed-frame handoff avoids copy (good path). |
+| runtime dispatch (`pipeline_process_runtime_calls`) | 3.18 us/frame | pipeline lookup/call overhead only; negligible. |
+| settings lookup | 0.97 us/call | negligible. |
+| resolution lookup | 0.22 us/call | negligible. |
+| publish lane enqueue (copy path) | 2.57 us/op | bounded newest-frame handoff; includes pool/copy logic. |
+| publish lane enqueue (borrowed lease) | 0.31 us/op | ~8x cheaper handoff; avoids producer-side copy. |
+| full frame copy `np.copyto` 640x480x3 | 16.22 us | scales with resolution/pixel count. |
+| resize 640x480->320x240 INTER_LINEAR | 136.44 us | current stream preview interpolation. |
+| resize 640x480->320x240 INTER_AREA | 16.77 us | host/OpenCV-specific; faster here but must be validated on robot OpenCV build before changing. |
+| no-signal frame 640x480 (warmed) | 6519 us | disconnected-camera fallback path only. |
+| empty result serialization (old-style equivalent) | 0.674 us/frame | baseline. |
+| empty result serialization (current template) | 0.410 us/frame | ~0.26 us/frame saved; correctness-safe, not FPS-visible. |
 
-### Targeted operation measurements
+Memory scale:
+- 640x480x3 frame = 921,600 B (~0.88 MiB)
+- 1280x720x3 frame = 2,764,800 B (~2.64 MiB)
+- Per camera, runtime already carries multiple frame-sized buffers (capture pool, publish-lane pool, stream resize buffer, optional record buffer, optional rotation destination). Copies multiply memory bandwidth pressure.
 
-| Operation | Median (us) | Notes |
-|---|---:|---|
-| empty result pack (old dict/msgpack path style) | 0.674 | pre-#343 equivalent cost. |
-| empty result template (current) | 0.410 | ~40% for this operation, but only ~0.28 us/frame saved. |
-| no-signal frame 640x480 into buffer (current, warmed) | 6519.53 | disconnected-camera path; dominated by noise/glitch/text, not bar template. |
-| color process 640x480 | 687.37 | confirms benchmark. |
-| color process 640x480 empty frame | 682.23 | confirms fixed per-frame cost. |
-| `cv2.cvtColor` BGR->GRAY 640x480 | 32.07 | relevant to AprilTag preprocessing. |
-| `cv2.cvtColor` BGR->HSV 640x480 | 88.27 | relevant to color pipeline. |
-| resize 640x480->320x240 INTER_LINEAR | 136.44 |  |
-| resize 640x480->320x240 INTER_AREA | 16.77 | cheaper for this downscale on this host; stream code currently uses INTER_LINEAR. |
-| `np.copyto` 640x480x3 | 16.22 | full frame copy baseline. |
-| frame bytes 640x480x3 | 921,600 B | 0.88 MiB per frame buffer. |
-| frame bytes 1280x720x3 | 2,764,800 B | 2.64 MiB per frame buffer. |
+## Runtime findings / improvement opportunities
 
-### `cProfile` hotspot summary (CPU-only synthetic run)
+### P0 - Measure runtime on target robot (before behavior changes)
 
-Top cumulative/self hotspots (from `profile_runtime_hotpaths.py --batches 3 --per-batch 100 --top 25`):
+Use the existing stage profiler (off by default) on real robot hardware/workloads:
 
-- `ColorPipeline.createMask` / `_fastBinaryMask` / `_legacyBinaryMaskRange` (HSV conversion + morphology): ~57-58% of sampled CPU.
-- `ColorPipeline.processFrame`: ~66% cumulative.
-- `YOLOPipeline.drawDetections` / `cv2.rectangle`: ~8% (overlay only).
-- `publish_lane_enqueue` memcpy (`np.copyto`): ~0.2% in this benchmark (small because benchmark is small-frame and CPU-only).
+```bash
+SYNAPSE_STAGE_PROFILING=1 ...
+```
 
-Interpretation: for CPU-bound vision work, **image processing math dominates**; Python object overhead is mostly noise except where it happens per detection/tag/frame in tight loops.
+Collect: processed FPS, capture latency, process latency, publish latency, dropped/stale capture frames, dropped/queued/failed stream frames, CPU%, RSS. The current synthetic profile shows Python runtime overhead is small; real robot bottlenecks are likely memory bandwidth (copies/resizes), sink backpressure, and camera/backend timing.
 
-## Where time/memory/latency actually goes (code-path review)
+### P1 - Reduce frame copies in the runtime publish path (highest runtime leverage)
 
-### 1) Frame capture + camera worker (`camera_handle.py` / `camera_handler.py` / `runtime_handler.py`)
+Evidence:
+- borrowed enqueue is much cheaper than copy enqueue (0.31 us vs 2.57 us for handoff, plus avoided full-frame memcpy = 16.2 us at 640x480; larger at 720p/1080p).
+- `publishFrame()` borrows the camera lease only when `processedFrame is cameraFrame`.
+- `_fixtureFrameForPipeline()` returns a cached rotated destination buffer when orientation != 0, so rotated cameras cannot use the borrowed path and always pay a publish-lane copy.
+- Any runtime path that replaces the frame object (rotation/derived output) forces copy.
 
-- Frame capture copies into a reusable camera buffer (`SynapseCamera.grabFrame` contract) and tracks capture timestamp; good for latency accounting.
-- Stream publish uses a bounded newest-frame lane (`_PublishLane`): avoids queue growth and keeps newest frame, but `enqueue()` copies into pooled buffer; `enqueueBorrowed()` avoids copy when a lease can be held. The common publish path still pays copy/memcpy in places.
-- `INTER_LINEAR` is used for stream preview resize (`CameraHandler.STREAM_INTERPOLATION`) with a comment favoring speed over `INTER_AREA`; on this host `INTER_AREA` was faster for the tested downscale, but this is platform/OpenCV-build sensitive and must be validated on robot hardware before changing.
+Runtime-safe directions (validate carefully):
+- Add a runtime-owned reusable "publish buffer" contract for transformed frames (rotation/overlays) so the publish lane can borrow/release without allocating and without holding the camera capture lease.
+- Keep bounded newest-frame semantics: only one in-flight borrowed frame per camera, explicit release on replace/stop.
+- Preserve zero-copy/low-copy path for unrotated pass-through frames.
 
-**Memory:** raw frame buffers dominate. A single 1280x720x3 frame is ~2.64 MiB; 640x480 is ~0.88 MiB. Copies (stream lane, recording resize buffer, pipeline scratch, no-signal buffer) multiply this.
+Do **not** make publish synchronous or unbounded to avoid copies.
 
-### 2) Pipeline processing (`Pipeline.processFrame` / concrete pipelines)
+### P1 - Audit resize/stream output cost on robot OpenCV builds
 
-- **Color pipeline** (`color_pipeline.py`): per frame does resize/crop decisions, HSV conversion, threshold/morphology, contour finding, drawing. This is the main CPU cost in the synthetic benchmark. Cost is mostly fixed per frame even with no detections.
-- **AprilTag pipeline** (`apriltag_pipeline.py`): grayscale conversion + detector detect + per-tag pose/filter work + optional overlays. Detector cost is native/library-dominated (not visible in Python microbench except wrapper overhead); grayscale/copies/overlay allocations still matter.
-- **YOLO pipeline** (`yolo_pipeline.py`): real cost is model inference (native/ULtralytics/OpenCV backend) plus pre/post-processing and drawing. Drawing was measurable; inference is not represented by current benchmark and must be profiled on robot.
+Evidence:
+- 640->320 resize cost is material (136 us INTER_LINEAR on this host; 16.8 us INTER_AREA here).
+- `CameraHandler.STREAM_INTERPOLATION` is currently `INTER_LINEAR` (intentional choice in code comment).
 
-### 3) Result packaging + publication (`pipeline.py`, `results_api.py`, `nt_client.py`)
+Action:
+- Benchmark both interpolations on target robot (Linux ARM64 OpenCV build) for representative stream sizes.
+- Keep preview-quality tradeoff explicit; only switch if robot measurement shows win with acceptable quality.
+- Consider skipping resize work when stream resolution already matches source and no FPS overlay is needed (only with identical behavior).
 
-- #343 reduced the common no-detection result-pack path (~0.28 us/frame). Correct but not user-visible FPS.
-- Results are still serialized/published per processed frame (msgpack/NT/websocket paths). Coalescing exists for websocket (`Queue`/coalescing tests) but publish work can still contend with frame processing depending on pipeline/runtime structure.
-- Avoiding unnecessary work on unchanged/"no detections" states is valuable only when semantics remain identical (hasResults/data keys/timestamps preserved).
+### P1 - Avoid unnecessary runtime work when no consumers need it
 
-### 4) Networking/control plane (`synapse_net`)
+Evidence:
+- Runtime always builds/publishes stream frames through the lane; recording/stream consumers may be inactive depending on config/state.
+- Latency/perf publication is already throttled (good), but frame publish/resize still runs.
 
-- #342 removed lock-held blocking subprocess/join and added bounded discovery cache + bytearray stdout buffer. This reduces jitter/control-path stalls, not camera FPS.
-- Remaining risk areas: subprocess/network operations on control actions (expected), any per-request allocations in UI/status endpoints (low frequency), and discovery bursts (now cached).
+Action (behavior-preserving):
+- Gate expensive stream resize/overlay/publish when no active stream/record consumer exists for that camera.
+- Keep NT result/latency semantics unchanged.
+- Ensure "camera connected but no UI stream" still supports on-demand diagnostics as expected.
 
-## Opportunities (ranked, FRC-safe)
+### P2 - Reduce per-frame runtime overhead in hot loop (small but safe)
 
-### High value (measure on robot first)
+Evidence:
+- Hot loop does repeated dict lookups / method lookups / optional checks each frame.
+- Current measured runtime dispatch overhead is already small (~3 us/frame), so this is low priority.
 
-1. **Profile on target ARM64 robot with real camera + AprilTag/YOLO workloads** (P0).
-   - Use `SYNAPSE_STAGE_PROFILING=1` and `scripts/profile_runtime_hotpaths.py` on representative pipelines.
-   - Capture FPS, capture latency, process latency, publish queue drops, CPU%, RSS.
-   - Why: dev-host microbenchmarks underrepresent native detector/inference and USB/CSI camera behavior.
+Safe micro-optimizations only after profiling:
+- Cache stable per-camera callables/objects in local variables inside worker loop.
+- Avoid repeated attribute/dict lookups in `_processAndPublishFrame` for immutable-per-frame values.
+- Keep stage-profiler disabled path branch-predictable (already is).
 
-2. **Reduce per-frame full-frame copies in the publish path** (P1, medium risk).
-   - Audit when `_PublishLane.enqueue()` is used vs `enqueueBorrowed()`; prefer borrowed/lease handoff where lifetime is safe.
-   - Keep newest-frame semantics and bounded memory; never block camera worker on slow sink.
-   - Expected gain: saves ~0.02-0.1 ms/frame at 640x480 and proportionally more at 720p/1080p per avoided copy, plus less memory bandwidth/GC pressure.
+### P2 - Memory bandwidth / buffer lifecycle hygiene
 
-3. **Color pipeline: avoid redundant work when no output/recording consumers need processed BGR** (P1, feature-sensitive).
-   - Candidate: keep grayscale/HSV/mask work minimal; skip drawing overlays when stream/recording disabled and only data is needed.
-   - Must preserve result data/accuracy and recording/stream behavior when enabled.
+Evidence:
+- Multiple frame-sized buffers per camera; 720p is ~2.64 MiB each.
+- Buffer pools are bounded (good) and leases prevent overwrite (good).
 
-4. **AprilTag preprocessing/copy audit** (P1).
-   - Reuse grayscale buffers where safe; avoid extra copies from cropping/rotation.
-   - Preserve timestamp and detection accuracy; validate on real field images.
+Actions:
+- Track per-camera peak buffer count/RSS during 5+ minute runs.
+- Reuse destination buffers (already done for stream resize, record resize, rotation) consistently; avoid accidental per-frame allocations.
+- Prefer in-place operations where semantics are identical.
+- Keep capture pool size minimal but sufficient for newest-frame + lease + producer (currently 3; changing needs stress testing).
 
-5. **YOLO: move/instrument inference off the critical camera loop where safe** (P2, higher risk).
-   - Only if profiling shows inference starves capture/publish.
-   - Must preserve newest-frame policy, result ordering/sequence semantics, and not grow unbounded queues.
+### P2 - Runtime observability hardening (supports future FPS/latency work)
 
-### Medium value / low risk
+Evidence:
+- Runtime already has `FrameRateMeter`, `CameraPerformanceTracker`, and optional `StageProfiler`; camera handler tracks dropped/queued/failed publish frames.
 
-6. **Resize/interpolation policy validation** (P2).
-   - `INTER_AREA` looked faster than `INTER_LINEAR` for 640->320 downscale on this host, but the code chose `INTER_LINEAR` intentionally for preview speed. Re-benchmark on robot OpenCV build before changing.
+Actions:
+- Standardize a runtime benchmark/report procedure for robot runs (FPS, p50/p95 capture/process/end-to-end latency, drops, RSS).
+- Expose/record stage-profiler snapshots in a documented workflow when enabled.
+- Add counters only if zero/low overhead when disabled.
 
-7. **No-signal path memory churn** (P3).
-   - Current path is ~6.5 ms/640x480 but only on disconnected cameras; noise/random text dominates. Not worth risking behavior for normal FPS. If needed, keep deterministic/static text only behind a debug flag.
+## Not recommended (runtime, under constraints)
 
-8. **Allocation hygiene** (P3).
-   - Continue `slots=True`/buffer reuse in hot dataclasses/loops when proven by profiler.
-   - Avoid per-frame list/dict churn in result builders only when semantics are unchanged.
+- Unbounded queues or "latest + backlog" growth (memory/latency risk on robot).
+- Blocking camera worker on NT/websocket/recording sinks (would increase latency and drop newest-frame behavior).
+- Dropping timestamps/sequence/result fields to reduce work.
+- Python-version/runtime-engine changes (PyPy/3.14/free-threaded) or native deps/compiled extensions.
+- Process/shared-memory frame pipeline without on-robot profiling proving need.
 
-### Not recommended now (risk/constraint)
+## Validation checklist for runtime changes
 
-- **Python 3.14 / free-threaded / PyPy / JIT claims:** not supported by current pinned native deps/CI matrix; would risk FRC deploy stability.
-- **Numba/NumExpr/shared-memory/process frame pipeline:** needs profiling proof and adds operational complexity; risks determinism/newest-frame semantics.
-- **Dropping frames/fields/timestamps to save CPU:** violates requirements.
-- **Unbounded queues or background threads that can fall behind:** latency/memory hazard on robot.
-
-## Validation checklist for any next optimization
-
-- Run `ruff check` / `pyright` (CI-equivalent scope) and relevant `pytest` suites.
-- Compare before/after with `scripts/benchmark_runtime_hotpaths.py` and `scripts/profile_runtime_hotpaths.py`.
-- On robot (or closest hardware): measure processed FPS, capture-to-publish latency, CPU%, RSS, and dropped publish frames over 5+ minutes.
-- Confirm no change to detection/pose results for representative captured frames (AprilTag field images, color target samples, YOLO sample clip).
-- Confirm no new unbounded memory growth (queues, caches keyed by frame/time).
-
-## Summary
-
-The merged PRs removed small, safe overheads (profiling hooks, a few allocations/copies, networking lock/cache hygiene, empty-result packing). The remaining meaningful gains are likely in **frame copies/resize paths, pipeline-specific image conversions, and native detector/inference scheduling**, not Python micro-overhead. Next step should be **on-robot profiling with stage metrics enabled** to pick the highest-value, lowest-risk change.
+- `ruff check` / CI-equivalent lint/type checks for touched scope.
+- Relevant `pytest` suites (runtime/camera/pipeline/results/network as affected).
+- `scripts/benchmark_runtime_hotpaths.py` before/after.
+- On-robot 5+ minute run: processed FPS, capture/process/total latency p50/p95, capture drops/stale, stream queue drops/failures, CPU%, RSS.
+- Confirm unchanged semantics: timestamps/sequence monotonicity, newest-frame behavior, no-result envelopes, NT/websocket payload fields.
