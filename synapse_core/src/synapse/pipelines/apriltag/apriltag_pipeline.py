@@ -366,7 +366,8 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
                 np.zeros(5, dtype=np.float64),
             )
         )
-        self._refreshPoseEstimatorCalibration()
+        # Intrinsics are loaded in bind(), once a camera index and its
+        # settings are available. Avoid looking up camera -1 during init.
 
     def _currentFieldMapValue(self) -> str:
         value = self.getSetting(self.settings.field_map_file)
@@ -415,6 +416,9 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
     def _refreshPoseEstimatorCalibration(self) -> None:
         """Reload intrinsics for the bound camera and active crop/resolution."""
+        if self.cameraIndex < 0:
+            return
+
         baseMatrix = np.array(
             self.getCameraMatrix(self.cameraIndex) or np.eye(3), dtype=np.float64
         )

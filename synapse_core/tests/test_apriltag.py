@@ -147,12 +147,20 @@ class _FakeCalibrationCamera:
         return []
 
     def getSupportedResolutions(self):
-        return [(640, 480)]
+        return [(640, 480), (320, 240)]
 
 
 def _pipelineWithoutCalibration() -> ApriltagPipeline:
     with patch("synapse.pipelines.apriltag.apriltag_pipeline.NapaApriltagDetector"):
         return ApriltagPipeline(ApriltagPipelineSettings())
+
+
+def _bindFakeCamera(pipeline: ApriltagPipeline) -> None:
+    with (
+        patch.object(pipeline, "getCameraMatrix", return_value=None),
+        patch.object(pipeline, "getDistCoeffs", return_value=None),
+    ):
+        pipeline.bind(0, cast(SynapseCamera, _FakeCalibrationCamera()))
 
 
 def test_bind_refreshes_pose_estimator_calibration():
@@ -177,6 +185,7 @@ def test_camera_resolution_change_refreshes_pose_estimator_calibration():
     from synapse.core.settings_api import CameraSettings
 
     pipeline = _pipelineWithoutCalibration()
+    _bindFakeCamera(pipeline)
     pipeline.cameraSettings.setSetting(CameraSettings.resolution, "640x480")
 
     def matrixForResolution(_cameraIndex):
@@ -200,6 +209,7 @@ def test_crop_setting_change_updates_pose_estimator_principal_point():
     from synapse.core.settings_api import CameraSettings
 
     pipeline = _pipelineWithoutCalibration()
+    _bindFakeCamera(pipeline)
     pipeline.cameraSettings.setSetting(CameraSettings.resolution, "640x480")
     matrix = [[800.0, 0.0, 320.0], [0.0, 800.0, 240.0], [0.0, 0.0, 1.0]]
 
@@ -208,12 +218,35 @@ def test_crop_setting_change_updates_pose_estimator_principal_point():
         patch.object(pipeline, "getDistCoeffs", return_value=[0.0] * 5),
     ):
         pipeline.setSetting(pipeline.settings.crop_x, [-0.5, 1.0])
-        pipeline.onSettingChanged(pipeline.settings.crop_x, [-0.5, 1.0])
+        pipeline.setSetting(pipeline.settings.crop_y, [-0.25, 1.0])
 
     np.testing.assert_allclose(
         pipeline.poseEstimator.config.cameraMatrix,
-        np.asarray([[800.0, 0.0, 160.0], [0.0, 800.0, 240.0], [0.0, 0.0, 1.0]]),
+        np.asarray([[800.0, 0.0, 160.0], [0.0, 800.0, 60.0], [0.0, 0.0, 1.0]]),
     )
+
+    with (
+        patch.object(pipeline, "getCameraMatrix", return_value=matrix),
+        patch.object(pipeline, "getDistCoeffs", return_value=[0.0] * 5),
+    ):
+        pipeline.setSetting(pipeline.settings.crop_x, [-1.0, 1.0])
+        pipeline.setSetting(pipeline.settings.crop_y, [-1.0, 1.0])
+
+    np.testing.assert_allclose(
+        pipeline.poseEstimator.config.cameraMatrix, np.asarray(matrix)
+    )
+
+
+def test_unrelated_camera_setting_does_not_refresh_calibration():
+    from synapse.core.settings_api import CameraSettings
+
+    pipeline = _pipelineWithoutCalibration()
+    _bindFakeCamera(pipeline)
+
+    with patch.object(pipeline, "_refreshPoseEstimatorCalibration") as refresh:
+        pipeline.setCameraSetting(CameraSettings.brightness, 75)
+
+    refresh.assert_not_called()
 
 
 class TestApriltagFieldJson(unittest.TestCase):
