@@ -471,6 +471,40 @@ def test_single_tag_pose_estimate_uses_upstream_detector_corner_order():
     assert result.reprojectionError < 1e-3
 
 
+def test_pose_estimate_uses_single_tag_solver_when_only_one_tag_is_usable():
+    cameraMatrix = np.array([[500.0, 0.0, 640.0], [0.0, 500.0, 360.0], [0.0, 0.0, 1.0]])
+    tagSize = 0.1651
+    tagPose = Pose3d(Translation3d(3.0, 2.0, 0.5), Rotation3d(0.0, 0.0, np.pi))
+    cameraPose = Pose3d(Translation3d(5.0, 2.0, 0.5), Rotation3d(0.0, 0.0, np.pi))
+    detection = _projectedTagDetection(tagPose, cameraPose, cameraMatrix, tagSize)
+    unknownDetection = AprilTagDetection(
+        tagID=2,
+        homography=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+        hamming=0,
+        corners=makeCorners(0, 0, 10, 0, 10, 10, 0, 10),
+        center=(5, 5),
+    )
+    estimator = PnPPoseEstimator(
+        PnPPoseEstimator.Config(tagSize, cameraMatrix, np.zeros(5))
+    )
+
+    with patch(
+        "synapse.pipelines.apriltag.pnp_pose_estimator.cv2.solvePnPGeneric",
+        wraps=cv2.solvePnPGeneric,
+    ) as solvePnPGeneric:
+        result = estimator.estimate(
+            [detection, unknownDetection],
+            lambda tagId: tagPose if tagId == 1 else None,
+        )
+
+    assert result is not None
+    np.testing.assert_allclose(
+        [result.cameraPoseEstimate.X(), result.cameraPoseEstimate.Y()], [5.0, 2.0],
+        atol=1e-6,
+    )
+    assert solvePnPGeneric.call_args.kwargs["flags"] == cv2.SOLVEPNP_SQPNP
+    assert solvePnPGeneric.call_args.args[0].shape == (4, 3)
+
 
 class TestApriltagTargetSelection(unittest.TestCase):
     def _det(self, tag_id: int, center, area_corners):
