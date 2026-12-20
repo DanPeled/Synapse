@@ -251,6 +251,25 @@ def test_pipeline_publishes_detections_in_full_frame_coordinates(tmp_path, monke
     assert tuple(img[10, 10]) != TAG_BORDER_GREEN
 
 
+def test_detection_coordinate_translation_includes_homography():
+    detection = AprilTagDetection(
+        tagID=1,
+        homography=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+        hamming=0,
+        corners=makeCorners(0, 0, 10, 0, 10, 10, 0, 10),
+        center=(5, 5),
+    )
+
+    translated = ApriltagPipeline._detectionInFrameCoordinates(detection, 160, 20)
+
+    assert translated.center == (165, 25)
+    assert translated.corners == makeCorners(160, 20, 170, 20, 170, 30, 160, 30)
+    np.testing.assert_allclose(
+        np.asarray(translated.homography).reshape(3, 3),
+        [[1.0, 0.0, 160.0], [0.0, 1.0, 20.0], [0.0, 0.0, 1.0]],
+    )
+
+
 class _FakeNapaDetector:
     instances = []
 

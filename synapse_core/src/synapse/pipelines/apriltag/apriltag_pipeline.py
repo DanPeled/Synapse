@@ -38,6 +38,7 @@ from synapse.pipelines.apriltag.apriltag_detector import (
     AprilTagDetector,
     CameraPoseEstimate,
     Corners,
+    Homography,
     drawTagDetectionOverlays,
 )
 from synapse.pipelines.apriltag.apriltag_napa import NapaApriltagDetector
@@ -529,7 +530,12 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
     def _detectionInFrameCoordinates(
         detection: AprilTagDetection, offsetX: int, offsetY: int
     ) -> AprilTagDetection:
-        """Translate a cropped detection back to output-frame coordinates."""
+        """Translate a cropped detection back to output-frame coordinates.
+
+        Corners and the center are shifted by the crop origin. The homography
+        is pre-multiplied by that translation so it maps tag coordinates to
+        the same output-frame coordinate space.
+        """
         if offsetX == 0 and offsetY == 0:
             return detection
 
@@ -542,7 +548,23 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             ),
         )
         center = (detection.center[0] + offsetX, detection.center[1] + offsetY)
-        return replace(detection, corners=translatedCorners, center=center)
+
+        translation = np.array(
+            [[1.0, 0.0, offsetX], [0.0, 1.0, offsetY], [0.0, 0.0, 1.0]],
+            dtype=np.float64,
+        )
+        homography = np.asarray(detection.homography, dtype=np.float64).reshape(3, 3)
+        translatedHomography = cast(
+            Homography,
+            tuple(float(value) for value in (translation @ homography).reshape(-1)),
+        )
+
+        return replace(
+            detection,
+            corners=translatedCorners,
+            center=center,
+            homography=translatedHomography,
+        )
 
     def __toGrayscale(self, img: np.ndarray) -> np.ndarray:
         height, width = img.shape[:2]
