@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
+from synapse.core.camera.synapse_camera import SynapseCamera
 from synapse.core.settings_api import FileConstraint
 from synapse.pipelines.apriltag.apriltag_detector import (
     TAG_BORDER_GREEN,
@@ -164,7 +165,7 @@ def test_bind_refreshes_pose_estimator_calibration():
         patch.object(pipeline, "getCameraMatrix", return_value=matrix),
         patch.object(pipeline, "getDistCoeffs", return_value=dist),
     ):
-        pipeline.bind(0, camera)
+        pipeline.bind(0, cast(SynapseCamera, camera))
 
     np.testing.assert_allclose(
         pipeline.poseEstimator.config.cameraMatrix, np.asarray(matrix)
