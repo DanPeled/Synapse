@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import cache
 from pathlib import Path
-from typing import Any, Dict, Final, Iterable, List, Optional, Set, Tuple, cast
+from typing import Any, Dict, Final, Iterable, List, Optional, Set, Tuple, Union, cast
 
 import cv2
 import numpy as np
@@ -24,6 +24,7 @@ from synapse.core.pipeline import (
 )
 from synapse.core.settings_api import (
     BooleanConstraint,
+    CameraSettings,
     EnumeratedConstraint,
     FileConstraint,
     ListConstraint,
@@ -339,7 +340,7 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
     def __init__(self, settings: ApriltagPipelineSettings):
         super().__init__(settings)
         self.settings: ApriltagPipelineSettings = settings
-        self.cameraMatrix = self.getCameraMatrix(self.cameraIndex) or np.eye(3).tolist()
+        self.cameraMatrix = np.eye(3, dtype=np.float64).tolist()
         self.apriltagDetector: AprilTagDetector = NapaApriltagDetector()
         self.setDetectorConfig(self.cameraIndex)
         self.apriltagDetector.setFamily(
@@ -361,12 +362,11 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
         self.poseEstimator: PnPPoseEstimator = PnPPoseEstimator(
             PnPPoseEstimator.Config(
                 self.getSetting(self.settings.tag_size),
-                np.array(self.cameraMatrix, dtype=np.float64),
-                np.array(
-                    self.getDistCoeffs(self.cameraIndex) or [0] * 5, dtype=np.float64
-                ),
+                np.eye(3, dtype=np.float64),
+                np.zeros(5, dtype=np.float64),
             )
         )
+        self._refreshPoseEstimatorCalibration()
 
     def _currentFieldMapValue(self) -> str:
         value = self.getSetting(self.settings.field_map_file)
@@ -413,9 +413,38 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
         self.apriltagDetector.setConfig(detectorConfig)
 
+    def _refreshPoseEstimatorCalibration(self) -> None:
+        """Reload intrinsics for the bound camera and active crop/resolution."""
+        baseMatrix = np.array(
+            self.getCameraMatrix(self.cameraIndex) or np.eye(3), dtype=np.float64
+        )
+        self.cameraMatrix = baseMatrix.tolist()
+
+        width, height = self.getResolution()
+        cropX = self.getSetting(self.settings.crop_x)
+        cropY = self.getSetting(self.settings.crop_y)
+        offsetX = int((min(cropX) + 1) * 0.5 * width) if cropX else 0
+        offsetY = int((min(cropY) + 1) * 0.5 * height) if cropY else 0
+
+        self.poseEstimator.config.cameraMatrix = baseMatrix.copy()
+        self.poseEstimator.config.cameraMatrix[0, 2] -= offsetX
+        self.poseEstimator.config.cameraMatrix[1, 2] -= offsetY
+        self.poseEstimator.config.distCoeffs = np.array(
+            self.getDistCoeffs(self.cameraIndex) or [0.0] * 5, dtype=np.float64
+        )
+
+    def setCameraSetting(
+        self, setting: Union[str, Setting], value: SettingsValue
+    ) -> None:
+        key = setting if isinstance(setting, str) else setting.key
+        super().setCameraSetting(setting, value)
+        if key == CameraSettings.resolution.key:
+            self._refreshPoseEstimatorCalibration()
+
     def bind(self, cameraIndex: CameraID, camera: SynapseCamera):
         super().bind(cameraIndex, camera)
 
+        self._refreshPoseEstimatorCalibration()
         self.setDetectorConfig(cameraIndex)
         self.apriltagDetector.setFamily(self.getSetting(self.settings.tag_family))
 
@@ -427,25 +456,8 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             self._loadFieldMap()
             return
 
-        if setting.key in [
-            self.settings.crop_x,
-            self.settings.crop_y,
-        ]:
-            self.cameraMatrix = (
-                self.getCameraMatrix(self.cameraIndex) or np.eye(3).tolist()
-            )
-            cx = self.cameraMatrix[0][2]
-            cy = self.cameraMatrix[1][2]
-            h, w = self.getResolution()
-
-            crop_x1 = self.getSetting(self.settings.crop_x)[0]
-            crop_y1 = self.getSetting(self.settings.crop_y)[0]
-
-            offset_x = int((crop_x1 + 1) * 0.5 * w)
-            offset_y = int((crop_y1 + 1) * 0.5 * h)
-
-            self.poseEstimator.config.cameraMatrix[0, 2] = cx - offset_x
-            self.poseEstimator.config.cameraMatrix[1, 2] = cy - offset_y
+        if setting.key in (self.settings.crop_x.key, self.settings.crop_y.key):
+            self._refreshPoseEstimatorCalibration()
         if setting.key in [
             self.settings.min_tag_px.key,
             self.settings.max_hamming.key,
