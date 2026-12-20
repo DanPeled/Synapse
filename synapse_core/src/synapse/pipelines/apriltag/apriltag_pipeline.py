@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from functools import cache
 from pathlib import Path
@@ -38,6 +38,8 @@ from synapse.pipelines.apriltag.apriltag_detector import (
     AprilTagDetection,
     AprilTagDetector,
     CameraPoseEstimate,
+    Corners,
+    Homography,
     drawTagDetectionOverlays,
 )
 from synapse.pipelines.apriltag.apriltag_napa import NapaApriltagDetector
@@ -540,6 +542,46 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
         return img[top:bottom, left:right]
 
+    @staticmethod
+    def _detectionInFrameCoordinates(
+        detection: AprilTagDetection, offsetX: int, offsetY: int
+    ) -> AprilTagDetection:
+        """Translate a cropped detection back to output-frame coordinates.
+
+        Corners and the center are shifted by the crop origin. The homography
+        is pre-multiplied by that translation so it maps tag coordinates to
+        the same output-frame coordinate space.
+        """
+        if offsetX == 0 and offsetY == 0:
+            return detection
+
+        corners = detection.corners
+        translatedCorners = cast(
+            Corners,
+            tuple(
+                corner + (offsetX if index % 2 == 0 else offsetY)
+                for index, corner in enumerate(corners)
+            ),
+        )
+        center = (detection.center[0] + offsetX, detection.center[1] + offsetY)
+
+        translation = np.array(
+            [[1.0, 0.0, offsetX], [0.0, 1.0, offsetY], [0.0, 0.0, 1.0]],
+            dtype=np.float64,
+        )
+        homography = np.asarray(detection.homography, dtype=np.float64).reshape(3, 3)
+        translatedHomography = cast(
+            Homography,
+            tuple(float(value) for value in (translation @ homography).reshape(-1)),
+        )
+
+        return replace(
+            detection,
+            corners=translatedCorners,
+            center=center,
+            homography=translatedHomography,
+        )
+
     def __toGrayscale(self, img: np.ndarray) -> np.ndarray:
         height, width = img.shape[:2]
 
@@ -587,6 +629,9 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
         cropped_color = self.cropImageToFit(img, img)
         cropped = self.__toGrayscale(cropped_color)
 
+        bounds = self.__cropBounds
+        offsetX, offsetY = (bounds[0], bounds[1]) if bounds is not None else (0, 0)
+
         detections = self.apriltagDetector.detect(cast(Buffer, cropped))
         tagFilter = self.getSetting(self.settings.tag_filter) or ()
         filterValue = tuple(tagFilter)
@@ -604,6 +649,25 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
         # detections are usable without repeating field-map lookups per overlay.
         usableTags = [
             tag for tag in tags if self.fmap.getTagPose(tag.tagID) is not None
+        ]
+
+        # PnP consumes cropped coordinates with an adjusted principal point.
+        # Everything shown to callers (overlays, published centers, targeting)
+        # uses output-frame coordinates instead.
+        frameDetections = [
+            self._detectionInFrameCoordinates(tag, offsetX, offsetY)
+            for tag in detections
+        ]
+        frameUsableTags = [
+            self._detectionInFrameCoordinates(tag, offsetX, offsetY)
+            for tag in usableTags
+        ]
+        frameTagEstimates = [
+            ApriltagDetectionResult(
+                self._detectionInFrameCoordinates(result.detection, offsetX, offsetY),
+                result.timestamp,
+            )
+            for result in self.tagEstimates
         ]
 
         fieldposeEnabled = self.getSetting(self.settings.publish_camera_field_pose)
@@ -631,14 +695,14 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
         drawTagDetectionOverlays(
             img=img,
-            tags=detections,
-            processedTags=usableTags,
+            tags=frameDetections,
+            processedTags=frameUsableTags,
         )
 
         target = self.selectTarget(
-            self.tagEstimates,
+            frameTagEstimates,
             TargetChoosingStrategy(self.getSetting(self.settings.target_strategy)),
-            (cropped.shape[1] / 2, cropped.shape[0] / 2),
+            (img.shape[1] / 2, img.shape[0] / 2),
         )
         self.processTarget(target)
 
@@ -655,7 +719,7 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 
         result = ApriltagResult(
             cameraPoseEstimate,
-            self.tagEstimates,
+            frameTagEstimates,
             target,
         )
         self.setResults(ApriltagsJson.toDict(result))  # TODO: Rate Limit NT

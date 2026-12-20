@@ -334,6 +334,53 @@ def test_pipeline_draws_rejected_and_unusable_tags_in_red(tmp_path, monkeypatch)
     assert _hasColor(img, TAG_ID_BLUE)
 
 
+def test_pipeline_publishes_detections_in_full_frame_coordinates(tmp_path, monkeypatch):
+    (tmp_path / "field.json").write_text(json.dumps(_fieldJson(1, 16.0)))
+    pipeline = _pipelineWithFieldMap(monkeypatch, tmp_path, "field.json")
+    pipeline.setSetting("crop_x", [-0.5, 1.0])
+
+    detections = [_detection(1, 10, 10)]
+    cameraPose = Pose3d(Translation3d(0.0, 0.0, 0.0), Rotation3d(0.0, 0.0, 0.0))
+    img = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    with (
+        patch.object(pipeline.apriltagDetector, "detect", return_value=detections),
+        patch.object(
+            pipeline.poseEstimator,
+            "estimate",
+            return_value=CameraPoseEstimate(0.0, cameraPose),
+        ),
+        patch.object(pipeline, "setDataValue"),
+        patch.object(pipeline, "setResults") as setResults,
+    ):
+        assert pipeline.processFrame(img, 0.0) is img
+
+    payload = setResults.call_args.args[0]
+    assert payload["tags"][0]["tagPose_screenSpace"] == (190, 30)
+    assert payload["target"]["tagPose_screenSpace"] == (190, 30)
+    assert tuple(img[10, 170]) == TAG_BORDER_GREEN
+    assert tuple(img[10, 10]) != TAG_BORDER_GREEN
+
+
+def test_detection_coordinate_translation_includes_homography():
+    detection = AprilTagDetection(
+        tagID=1,
+        homography=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+        hamming=0,
+        corners=makeCorners(0, 0, 10, 0, 10, 10, 0, 10),
+        center=(5, 5),
+    )
+
+    translated = ApriltagPipeline._detectionInFrameCoordinates(detection, 160, 20)
+
+    assert translated.center == (165, 25)
+    assert translated.corners == makeCorners(160, 20, 170, 20, 170, 30, 160, 30)
+    np.testing.assert_allclose(
+        np.asarray(translated.homography).reshape(3, 3),
+        [[1.0, 0.0, 160.0], [0.0, 1.0, 20.0], [0.0, 0.0, 1.0]],
+    )
+
+
 class _FakeNapaDetector:
     instances = []
 
