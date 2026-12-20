@@ -118,8 +118,8 @@ class TestCalibrationDataFromJson(unittest.TestCase):
 
 
 class TestCalibrationFallback(unittest.TestCase):
-    def test_get_dist_coeffs_falls_back_to_scaled_calibration_resolution(self) -> None:
-        from synapse.core.camera_factory import CalibrationData, CameraConfig
+    @staticmethod
+    def _pipeline():
         from synapse.core.pipeline import Pipeline
         from synapse.core.settings_api import CameraSettings
 
@@ -130,7 +130,15 @@ class TestCalibrationFallback(unittest.TestCase):
             def processFrame(self, img, timestamp):
                 return img
 
-        cameraConfig = CameraConfig(
+        pipeline = DummyPipeline()
+        pipeline.cameraIndex = 0
+        pipeline.cameraSettings = CameraSettings()
+        pipeline.cameraSettings.setSetting(CameraSettings.resolution, "640x480")
+        return pipeline
+
+    @staticmethod
+    def _scaledCameraConfig():
+        return CameraConfig(
             name="cam",
             id="id",
             calibration={
@@ -145,17 +153,75 @@ class TestCalibrationFallback(unittest.TestCase):
             streamRes=(640, 480),
         )
 
-        pipeline = DummyPipeline()
-        pipeline.cameraIndex = 0
-        pipeline.cameraSettings = CameraSettings()
-        pipeline.cameraSettings.setSetting(CameraSettings.resolution, "640x480")
+    def test_get_dist_coeffs_falls_back_to_scaled_calibration_resolution(self) -> None:
+        pipeline = self._pipeline()
+        cameraConfig = self._scaledCameraConfig()
 
-        with patch("synapse.core.pipeline.GlobalSettings.getCameraConfig", return_value=cameraConfig):
+        with patch(
+            "synapse.core.pipeline.GlobalSettings.getCameraConfig",
+            return_value=cameraConfig,
+        ):
             matrix = pipeline.getCameraMatrix(0)
             dist = pipeline.getDistCoeffs(0)
 
         self.assertIsNotNone(matrix)
         self.assertEqual(dist, [0.1, -0.2, 0.0, 0.0, 0.05])
+
+    def test_exact_calibration_resolution_takes_precedence(self) -> None:
+        pipeline = self._pipeline()
+        cameraConfig = self._scaledCameraConfig()
+        cameraConfig.calibration["640x480"] = CalibrationData(
+            matrix=[800.0, 0.0, 320.0, 0.0, 800.0, 240.0, 0.0, 0.0, 1.0],
+            distCoeff=[0.3, -0.4, 0.0, 0.0, 0.06],
+            meanErr=0.05,
+            measuredRes=(640, 480),
+        )
+
+        with patch(
+            "synapse.core.pipeline.GlobalSettings.getCameraConfig",
+            return_value=cameraConfig,
+        ):
+            matrix = pipeline.getCameraMatrix(0)
+            dist = pipeline.getDistCoeffs(0)
+
+        self.assertEqual(
+            matrix,
+            [[800.0, 0.0, 320.0], [0.0, 800.0, 240.0], [0.0, 0.0, 1.0]],
+        )
+        self.assertEqual(dist, [0.3, -0.4, 0.0, 0.0, 0.06])
+
+    def test_missing_calibration_returns_none(self) -> None:
+        pipeline = self._pipeline()
+        emptyConfig = CameraConfig(
+            name="cam",
+            id="id",
+            calibration={},
+            defaultPipeline=0,
+            streamRes=(640, 480),
+        )
+
+        for cameraConfig in (None, emptyConfig):
+            with self.subTest(cameraConfig=cameraConfig):
+                with patch(
+                    "synapse.core.pipeline.GlobalSettings.getCameraConfig",
+                    return_value=cameraConfig,
+                ):
+                    self.assertIsNone(pipeline.getCameraMatrix(0))
+                    self.assertIsNone(pipeline.getDistCoeffs(0))
+
+    def test_dist_coeffs_are_copied_from_calibration(self) -> None:
+        pipeline = self._pipeline()
+        cameraConfig = self._scaledCameraConfig()
+
+        with patch(
+            "synapse.core.pipeline.GlobalSettings.getCameraConfig",
+            return_value=cameraConfig,
+        ):
+            dist = pipeline.getDistCoeffs(0)
+
+        assert dist is not None
+        dist[0] = 99.0
+        self.assertEqual(cameraConfig.calibration["1280x720"].distCoeff[0], 0.1)
 
 
 class TestImportCalibration(unittest.TestCase):
