@@ -506,6 +506,31 @@ def test_pose_estimate_uses_single_tag_solver_when_only_one_tag_is_usable():
     assert solvePnPGeneric.call_args.args[0].shape == (4, 3)
 
 
+def test_pose_estimate_returns_none_when_no_tags_have_field_poses():
+    estimator = PnPPoseEstimator(
+        PnPPoseEstimator.Config(0.1651, np.eye(3), np.zeros(5))
+    )
+    unknownDetections = [
+        AprilTagDetection(
+            tagID=tagId,
+            homography=(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0),
+            hamming=0,
+            corners=makeCorners(0, 0, 10, 0, 10, 10, 0, 10),
+            center=(5, 5),
+        )
+        for tagId in (1, 2)
+    ]
+
+    with patch(
+        "synapse.pipelines.apriltag.pnp_pose_estimator.cv2.solvePnPGeneric",
+        wraps=cv2.solvePnPGeneric,
+    ) as solvePnPGeneric:
+        result = estimator.estimate(unknownDetections, lambda _tagId: None)
+
+    assert result is None
+    solvePnPGeneric.assert_not_called()
+
+
 class TestApriltagTargetSelection(unittest.TestCase):
     def _det(self, tag_id: int, center, area_corners):
         # axis-aligned rectangle corners: tl,tr,br,bl

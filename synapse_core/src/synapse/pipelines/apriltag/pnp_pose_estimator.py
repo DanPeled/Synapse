@@ -130,6 +130,9 @@ class PnPPoseEstimator:
 
             imagePoints.extend(tag.corners)
 
+        if usableTagCount == 0:
+            return None
+
         if len(objectPoints) < 4:
             return None
 
