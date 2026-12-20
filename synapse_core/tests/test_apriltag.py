@@ -223,6 +223,31 @@ def test_pipeline_draws_rejected_and_unusable_tags_in_red(tmp_path, monkeypatch)
     assert _hasColor(img, TAG_ID_BLUE)
 
 
+def test_pipeline_draws_overlays_in_cropped_image_coordinates(tmp_path, monkeypatch):
+    (tmp_path / "field.json").write_text(json.dumps(_fieldJson(1, 16.0)))
+    pipeline = _pipelineWithFieldMap(monkeypatch, tmp_path, "field.json")
+    pipeline.setSetting(pipeline.settings.crop_x, [-0.5, 1.0])
+
+    detections = [_detection(1, 10, 10)]
+    cameraPose = Pose3d(Translation3d(0.0, 0.0, 0.0), Rotation3d(0.0, 0.0, 0.0))
+    img = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    with (
+        patch.object(pipeline.apriltagDetector, "detect", return_value=detections),
+        patch.object(
+            pipeline.poseEstimator,
+            "estimate",
+            return_value=CameraPoseEstimate(0.0, cameraPose),
+        ),
+        patch.object(pipeline, "setDataValue"),
+        patch.object(pipeline, "setResults"),
+    ):
+        assert pipeline.processFrame(img, 0.0) is img
+
+    assert tuple(img[10, 170]) == TAG_BORDER_GREEN
+    assert tuple(img[10, 10]) != TAG_BORDER_GREEN
+
+
 class _FakeNapaDetector:
     instances = []
 

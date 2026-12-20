@@ -613,8 +613,10 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
                     ),
                 )
 
+        # Detections use coordinates in the cropped image. Draw on that same
+        # image so overlays stay aligned when a crop is active.
         drawTagDetectionOverlays(
-            img=img,
+            img=cropped_color,
             tags=detections,
             processedTags=usableTags,
         )
