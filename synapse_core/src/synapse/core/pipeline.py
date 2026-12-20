@@ -33,8 +33,9 @@ from synapse_net.generated.messages.v1 import (
 from synapse_net.socketServer import WebSocketServer
 
 from ..log import createMessage, err, warn
-from ..stypes import CameraID, Frame, PipelineID, Resolution
+from ..stypes import CameraID, Frame, PipelineID, Resolution, ResolutionString
 from .camera.synapse_camera import SynapseCamera
+from .camera_factory import CalibrationData, CameraConfig
 from .global_settings import GlobalSettings
 from .results_api import (
     PipelineResult,
@@ -366,6 +367,48 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
             "settings": settingsDict,
         }
 
+    @staticmethod
+    def _parseResolutionKey(resolution: object) -> Tuple[int, int]:
+        if isinstance(resolution, str):
+            parts = resolution.lower().replace("*", "x").split("x")
+            if len(parts) != 2:
+                raise ValueError(f"Invalid resolution: {resolution}")
+            return int(parts[0]), int(parts[1])
+
+        if isinstance(resolution, (tuple, list)) and len(resolution) == 2:
+            return int(resolution[0]), int(resolution[1])
+
+        raise TypeError(f"Invalid resolution: {resolution}")
+
+    @classmethod
+    def _selectCalibration(
+        cls, camConfig: CameraConfig, currRes: ResolutionString
+    ) -> Optional[Tuple[CalibrationData, ResolutionString]]:
+        """Resolve one calibration for the current resolution.
+
+        An exact match wins; otherwise the largest calibrated resolution is
+        used. Both the camera matrix and distortion coefficients use this
+        resolver so they cannot select different calibrations.
+        """
+        calib = camConfig.calibration
+        exact = calib.get(currRes)
+        if exact is not None:
+            return exact, currRes
+
+        if not calib:
+            return None
+
+        def resolutionArea(resolution: object) -> int:
+            width, height = cls._parseResolutionKey(resolution)
+            return width * height
+
+        try:
+            bestRes = max(calib, key=resolutionArea)
+            cls._parseResolutionKey(bestRes)
+            return calib[bestRes], bestRes
+        except (KeyError, TypeError, ValueError):
+            return None
+
     def getCameraMatrix(self, cameraIndex: CameraID) -> Optional[List[List[float]]]:
         camConfig = GlobalSettings.getCameraConfig(cameraIndex)
         if not camConfig:
@@ -376,33 +419,26 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         if not currRes:
             return None
 
-        def parse_res(res):
-            if isinstance(res, str):
-                w, h = res.lower().split("x")
-                return int(w), int(h)
-            return int(res[0]), int(res[1])
+        selection = self._selectCalibration(camConfig, currRes)
+        if selection is None:
+            if not camConfig.calibration:
+                warn(f"No calibrations found for camera {self.cameraIndex}")
+            else:
+                err(f"Failed to select calibration for camera {self.cameraIndex}")
+            return None
 
-        calib = camConfig.calibration
+        matrixData, selectedRes = selection
+        matrix = matrixData.matrix
+        if selectedRes == currRes:
+            return [matrix[i : i + 3] for i in range(0, 9, 3)]
 
-        # 1) Exact match
-        matrixData = calib.get(currRes)
-        if matrixData:
-            lst = matrixData.matrix
-            return [lst[i : i + 3] for i in range(0, 9, 3)]
-
-        if len(calib.keys()) == 0:
-            warn(f"No calibrations found for camera {self.cameraIndex}")
-            return
-
-        # 2) Fallback: largest available resolution
+        # Fallback: scale the largest available calibration to the active
+        # resolution. Distortion coefficients are resolution independent and
+        # are deliberately left to getDistCoeffs().
         try:
-            currW, currH = parse_res(currRes)
-
-            bestRes = max(calib.keys(), key=lambda r: parse_res(r)[0] * parse_res(r)[1])
-            baseW, baseH = parse_res(bestRes)
-
-            baseMat = calib[bestRes].matrix
-            fx, _, cx, _, fy, cy, _, _, _ = baseMat
+            currW, currH = self._parseResolutionKey(currRes)
+            baseW, baseH = self._parseResolutionKey(selectedRes)
+            fx, _, cx, _, fy, cy, _, _, _ = matrix
 
             sx = currW / baseW
             sy = currH / baseH
@@ -419,11 +455,11 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
                 1.0,
             ]
 
-            warn(f"Camera resolution {currRes} not calibrated, scaling from {bestRes}")
+            warn(f"Camera resolution {currRes} not calibrated, scaling from {selectedRes}")
 
             return [scaled[i : i + 3] for i in range(0, 9, 3)]
 
-        except Exception as e:
+        except (TypeError, ValueError, ZeroDivisionError) as e:
             err(f"Failed to scale camera matrix: {e}")
             return None
 
@@ -438,12 +474,35 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         self._resolutionCache = (resString, resolution)
         return resolution
 
-    def getDistCoeffs(self, cameraIndex: CameraID) -> Optional[List[float]]:
+    def _getCalibrationForCurrentResolution(
+        self, cameraIndex: CameraID
+    ) -> Optional[CalibrationData]:
         data = GlobalSettings.getCameraConfig(cameraIndex)
+        if not data:
+            return None
+
         currRes = self.getCameraSetting(CameraSettings.resolution)
-        if data and currRes in data.calibration:
-            return data.calibration[currRes].distCoeff
-        return None
+        if not currRes:
+            return None
+
+        selection = self._selectCalibration(data, currRes)
+        if selection is None:
+            return None
+        return selection[0]
+
+    def getDistCoeffs(self, cameraIndex: CameraID) -> Optional[List[float]]:
+        """Return distortion coefficients for the current camera resolution.
+
+        Distortion coefficients are in normalized image coordinates, so when
+        only a different calibrated resolution is available we reuse that
+        calibration's coefficients (the same shared resolver and fallback used
+        for the camera matrix, which is scaled separately).
+        """
+        calibration = self._getCalibrationForCurrentResolution(cameraIndex)
+        if calibration is None:
+            return None
+        distCoeff = calibration.distCoeff
+        return list(distCoeff) if distCoeff else None
 
     @overload
     def getCameraSetting(self, setting: str) -> Optional[Any]: ...
