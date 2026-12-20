@@ -438,12 +438,48 @@ class Pipeline(ABC, Generic[TSettingsType, TResultType]):
         self._resolutionCache = (resString, resolution)
         return resolution
 
-    def getDistCoeffs(self, cameraIndex: CameraID) -> Optional[List[float]]:
+    def _getCalibrationForCurrentResolution(self, cameraIndex: CameraID) -> Optional[Any]:
         data = GlobalSettings.getCameraConfig(cameraIndex)
+        if not data:
+            return None
+
         currRes = self.getCameraSetting(CameraSettings.resolution)
-        if data and currRes in data.calibration:
-            return data.calibration[currRes].distCoeff
-        return None
+        if not currRes:
+            return None
+
+        calib = data.calibration
+        matrixData = calib.get(currRes)
+        if matrixData:
+            return matrixData
+
+        if len(calib) == 0:
+            return None
+
+        def parse_res(res):
+            if isinstance(res, str):
+                w, h = res.lower().split("x")
+                return int(w), int(h)
+            return int(res[0]), int(res[1])
+
+        try:
+            bestRes = max(calib.keys(), key=lambda r: parse_res(r)[0] * parse_res(r)[1])
+        except Exception:
+            return None
+        return calib.get(bestRes)
+
+    def getDistCoeffs(self, cameraIndex: CameraID) -> Optional[List[float]]:
+        """Return distortion coefficients for the current camera resolution.
+
+        Distortion coefficients are in normalized image coordinates, so when
+        only a different calibrated resolution is available we reuse that
+        calibration's coefficients (the same fallback used for the camera
+        matrix, which is scaled separately).
+        """
+        calibration = self._getCalibrationForCurrentResolution(cameraIndex)
+        if calibration is None:
+            return None
+        distCoeff = calibration.distCoeff
+        return list(distCoeff) if distCoeff else None
 
     @overload
     def getCameraSetting(self, setting: str) -> Optional[Any]: ...

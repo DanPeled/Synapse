@@ -117,6 +117,47 @@ class TestCalibrationDataFromJson(unittest.TestCase):
             CalibrationData.fromCalibDbJson(data)
 
 
+class TestCalibrationFallback(unittest.TestCase):
+    def test_get_dist_coeffs_falls_back_to_scaled_calibration_resolution(self) -> None:
+        from synapse.core.camera_factory import CalibrationData, CameraConfig
+        from synapse.core.pipeline import Pipeline
+        from synapse.core.settings_api import CameraSettings
+
+        class DummyPipeline(Pipeline):
+            def __init__(self):
+                pass
+
+            def processFrame(self, img, timestamp):
+                return img
+
+        cameraConfig = CameraConfig(
+            name="cam",
+            id="id",
+            calibration={
+                "1280x720": CalibrationData(
+                    matrix=[1000.0, 0.0, 640.0, 0.0, 1000.0, 360.0, 0.0, 0.0, 1.0],
+                    distCoeff=[0.1, -0.2, 0.0, 0.0, 0.05],
+                    meanErr=0.1,
+                    measuredRes=(1280, 720),
+                )
+            },
+            defaultPipeline=0,
+            streamRes=(640, 480),
+        )
+
+        pipeline = DummyPipeline()
+        pipeline.cameraIndex = 0
+        pipeline.cameraSettings = CameraSettings()
+        pipeline.cameraSettings.setSetting(CameraSettings.resolution, "640x480")
+
+        with patch("synapse.core.pipeline.GlobalSettings.getCameraConfig", return_value=cameraConfig):
+            matrix = pipeline.getCameraMatrix(0)
+            dist = pipeline.getDistCoeffs(0)
+
+        self.assertIsNotNone(matrix)
+        self.assertEqual(dist, [0.1, -0.2, 0.0, 0.0, 0.05])
+
+
 class TestImportCalibration(unittest.TestCase):
     def setUp(self) -> None:
         self.tempDir = tempfile.TemporaryDirectory()
