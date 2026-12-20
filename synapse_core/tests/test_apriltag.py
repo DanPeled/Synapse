@@ -28,8 +28,10 @@ from synapse.pipelines.apriltag.apriltag_detector import (
 from synapse.pipelines.apriltag.apriltag_napa import NapaApriltagDetector
 from synapse.pipelines.apriltag.apriltag_pipeline import (
     DEFAULT_FIELD_MAP_FILE,
+    ApriltagDetectionResult,
     ApriltagPipeline,
     ApriltagPipelineSettings,
+    TargetChoosingStrategy,
     filterTagsByIds,
 )
 from synapse.pipelines.apriltag.field_loader import ApriltagFieldJson
@@ -486,13 +488,9 @@ class TestApriltagTargetSelection(unittest.TestCase):
         )
 
     def _res(self, tag_id: int, center, area_corners, ts: float = 0.0):
-        from synapse.pipelines.apriltag.apriltag_pipeline import ApriltagDetectionResult
-
         return ApriltagDetectionResult(self._det(tag_id, center, area_corners), ts)
 
     def test_select_target_strategies(self):
-        from synapse.pipelines.apriltag.apriltag_pipeline import TargetChoosingStrategy
-
         tags = [
             self._res(1, (10, 10), (0, 0, 10, 10)),   # area 100, top-left
             self._res(2, (50, 40), (40, 30, 60, 50)),  # area 400, near center
@@ -519,6 +517,31 @@ class TestApriltagTargetSelection(unittest.TestCase):
         self.assertEqual(closest.detection.tagID, 2)
         self.assertEqual(highest.detection.tagID, 1)
         self.assertEqual(lowest.detection.tagID, 3)
+
+    def test_get_target_uses_cropped_frame_center(self):
+        from synapse.core.settings_api import CameraSettings
+
+        with patch(
+            "synapse.pipelines.apriltag.apriltag_pipeline.NapaApriltagDetector"
+        ):
+            pipeline = ApriltagPipeline(ApriltagPipelineSettings())
+        pipeline.cameraSettings.setSetting(CameraSettings.resolution, "640x480")
+        pipeline.setSetting(pipeline.settings.crop_x, [-0.5, 1.0])
+
+        tags = [
+            ApriltagDetectionResult(
+                self._det(1, (380, 240), (370, 230, 390, 250)), 0.0
+            ),
+            ApriltagDetectionResult(
+                self._det(2, (320, 240), (310, 230, 330, 250)), 0.0
+            ),
+        ]
+
+        target = pipeline.getTarget(tags, TargetChoosingStrategy.ClosestCenter)
+
+        self.assertIsNotNone(target)
+        assert target is not None
+        self.assertEqual(target.detection.tagID, 1)
 
     def test_apriltag_result_serializes_target_and_clears_tag_id(self):
         from synapse.pipelines.apriltag.apriltag_pipeline import (

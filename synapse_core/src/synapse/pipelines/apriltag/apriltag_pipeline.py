@@ -561,8 +561,20 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
     def getTarget(
         self, tags: List[ApriltagDetectionResult], strategy: TargetChoosingStrategy
     ) -> Optional[ApriltagDetectionResult]:
-        resolution = self.getResolution()
-        return self.selectTarget(tags, strategy, (resolution[0] / 2, resolution[1] / 2))
+        width, height = self.getResolution()
+        bounds = self.__calculateCropBounds(
+            width,
+            height,
+            self.getSetting(self.settings.crop_x),
+            self.getSetting(self.settings.crop_y),
+        )
+        if bounds is None:
+            frameCenter = (width / 2, height / 2)
+        else:
+            left, top, right, bottom = bounds
+            frameCenter = ((left + right) / 2, (top + bottom) / 2)
+
+        return self.selectTarget(tags, strategy, frameCenter)
 
     def processFrame(self, img, timestamp: float) -> FrameResult:
         # Convert image to grayscale for detection
