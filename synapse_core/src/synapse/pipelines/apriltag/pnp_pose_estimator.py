@@ -112,6 +112,7 @@ class PnPPoseEstimator:
     ) -> Optional[CameraPoseEstimate]:
         objectPoints = []
         imagePoints = []
+        usableTagCount = 0
 
         if len(tags) == 0:
             return None
@@ -122,11 +123,15 @@ class PnPPoseEstimator:
             if tagPose is None:
                 continue
 
+            usableTagCount += 1
             objectPoints.extend(
                 self.__getObjectPoints(tagPose, self.config.tagSize, tag.tagID)
             )
 
             imagePoints.extend(tag.corners)
+
+        if usableTagCount == 0:
+            return None
 
         if len(objectPoints) < 4:
             return None
@@ -138,7 +143,11 @@ class PnPPoseEstimator:
         # points here are absolute field coordinates and may be rotated with
         # the tag, so it produces an incorrect pose for a single tag. SQPNP
         # handles that case without an initial estimate.
-        flags = cv2.SOLVEPNP_SQPNP if len(tags) == 1 else cv2.SOLVEPNP_ITERATIVE
+        flags = (
+            cv2.SOLVEPNP_SQPNP
+            if usableTagCount == 1
+            else cv2.SOLVEPNP_ITERATIVE
+        )
         _, rvecs, tvecs, errors = cv2.solvePnPGeneric(
             objectPoints,
             imagePoints,
