@@ -23,6 +23,14 @@ export interface FilePreview {
   maxBytes: number;
 }
 
+export function fileUrl(device: DeviceInfoProto, path: string): string {
+  const encodedPath = normalizeRelativePath(path)
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `${FILE_SERVER_URL(device)}/${encodedPath}`;
+}
+
 interface FileEntryResponse {
   name: string;
   path: string;
