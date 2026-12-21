@@ -25,7 +25,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - name: Add repository to git safe directories
         run: git config --global --add safe.directory $GITHUB_WORKSPACE
@@ -42,7 +42,7 @@ jobs:
 
       - name: Verify JDK certificate distrust
         working-directory: ${{ github.workspace }}
-        run: python image_builder/payload/tls_policy.py java
+        run: bash image_builder/ci-tls.sh java
 
       - name: Grant execute permission for gradlew
         working-directory: examples
@@ -68,7 +68,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - name: Set up Python
         uses: actions/setup-python@v6

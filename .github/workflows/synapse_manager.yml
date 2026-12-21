@@ -20,7 +20,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -74,7 +74,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - name: Install Linux dependencies (Tauri)
         if: matrix.os == 'ubuntu-latest'

@@ -21,6 +21,11 @@ PY
 python3 /tmp/synapse-build/runtime_libraries.py check /opt/synapse-python
 test -x /usr/lib/systemd/systemd-networkd-wait-online
 python3 /tmp/synapse-build/hardware.py validate
+# Check the installed policy without changing the build host's network.
+helper=/usr/lib/synapse-image/static-ip
+test -x "$helper"
+runuser -u synapse -- sudo -n -l "$helper" set eth0 10.12.34.11/24
+runuser -u synapse -- sudo -n -l "$helper" clear eth0
 netplan generate
 # The direct-link drop-in in /etc/systemd/network targets this generated name.
 test -f /run/systemd/network/10-netplan-zz-synapse-ethernet.network

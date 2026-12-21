@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -185,6 +186,32 @@ def test_remove_static_address_clears_network_manager() -> None:
         "",
     ] in commands
     assert manager._current is None
+
+
+def test_image_static_ip_commands_match_installed_policy() -> None:
+    helper = "/usr/lib/synapse-image/static-ip"
+    payload = Path(__file__).resolve().parents[2] / "image_builder" / "payload"
+    installer = (payload / "install.sh").read_text(encoding="utf-8")
+    assert f"install -m 0755 static_ip.py {helper}" in installer
+    rules = next(line for line in installer.splitlines() if line.startswith("synapse ALL="))
+    assert helper in rules.split("NOPASSWD: ")[1].split(", ")
+    assert "netplan" not in rules
+
+    manager = NetworkingManager()
+    with (
+        patch.object(Path, "is_file", return_value=True),
+        patch.object(NetworkingManager, "_runCommand") as run,
+    ):
+        assert manager.setStaticAddress(StaticAddress("eth0", "10.12.34.11", 24))
+        run.side_effect = NetworkCommandError("apply failed")
+        assert not manager.setStaticAddress(StaticAddress("end0", "10.12.34.12", 24))
+        run.side_effect = None
+        assert manager.removeStaticAddress()
+    assert [call.args[0] for call in run.call_args_list] == [
+        ["sudo", "-n", str(Path(helper)), "set", "eth0", "10.12.34.11/24"],
+        ["sudo", "-n", str(Path(helper)), "set", "end0", "10.12.34.12/24"],
+        ["sudo", "-n", str(Path(helper)), "clear", "eth0"],
+    ]
 
 
 def test_set_static_address_uses_netplan() -> None:

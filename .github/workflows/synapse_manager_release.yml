@@ -27,7 +27,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - name: Install Linux dependencies (Tauri)
         if: matrix.os == 'ubuntu-latest'
@@ -114,7 +114,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - name: Download artifacts
         uses: actions/download-artifact@v8

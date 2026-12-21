@@ -28,7 +28,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - uses: oven-sh/setup-bun@v2
         env:
@@ -66,7 +66,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - uses: actions/setup-python@v6
         env:

@@ -40,8 +40,8 @@ marked `trunk` are not stable releases even when their version number is higher.
 
 Run **Synapse Linux images** with `workflow_dispatch`, selecting one board or
 `all`.
-Pushes changing the builder on `main` or `codex/synapse-image-builder` also build
-seven artifacts covering the board families above. Pull requests run checks without privileged image builds.
+Pushes changing the builder on `main` or `codex/synapse-images-usb` also build
+eight images covering the board families above. Pull requests run checks without privileged image builds.
 The workflow builds the current checkout's Python wheel and static UI once,
 downloads the ARM64 wheels into a wheelhouse on a native ARM64 runner, and
 builds the private CPython 3.12 once (cached until its source, build scripts or
@@ -163,6 +163,8 @@ this builder's image-service detection. Older clients try to recreate the servic
 and require administrator privileges. The service account is not a general sudo
 administrator. Limited sudo permissions cover the runtime's
 hostname, hosts-file, IP-address, reboot and service-restart operations.
+The root-owned static-IP helper manages one Netplan file and restores it
+if applying a change fails. DHCP and link-local addressing stay enabled.
 Use `python -m synapse_installer deploy <device>` for ordinary project deployment;
 `install` and `sync` are unnecessary for the preinstalled runtime. Additional
 project dependencies still need to be installed into its virtual environment.

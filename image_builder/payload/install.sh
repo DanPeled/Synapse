@@ -154,10 +154,11 @@ printf '[Journal]\nSystemMaxUse=100M\nRuntimeMaxUse=50M\n' > /etc/systemd/journa
 install -d /etc/systemd/system/systemd-networkd-wait-online.service.d
 printf '[Service]\nExecStart=\nExecStart=/usr/lib/systemd/systemd-networkd-wait-online --timeout=20\n' \
     > /etc/systemd/system/systemd-networkd-wait-online.service.d/60-synapse.conf
+install -m 0755 static_ip.py /usr/lib/synapse-image/static-ip
 # The existing runtime uses sudo for these explicit appliance operations.
 # SSH users still need the Armbian administrator for general administration.
 cat > /etc/sudoers.d/synapse-runtime <<'EOF'
-synapse ALL=(root) NOPASSWD: /usr/bin/hostname *, /usr/bin/hostnamectl set-hostname *, /usr/bin/cat /etc/hosts, /usr/bin/tee /etc/hosts, /usr/sbin/reboot, /usr/sbin/ip addr add *, /usr/bin/systemctl restart synapse-runtime.service, /usr/bin/systemctl restart synapse-runtime
+synapse ALL=(root) NOPASSWD: /usr/bin/hostname *, /usr/bin/hostnamectl set-hostname *, /usr/bin/cat /etc/hosts, /usr/bin/tee /etc/hosts, /usr/sbin/reboot, /usr/lib/synapse-image/static-ip, /usr/bin/systemctl restart synapse-runtime.service, /usr/bin/systemctl restart synapse-runtime
 EOF
 chmod 0440 /etc/sudoers.d/synapse-runtime
 visudo -cf /etc/sudoers.d/synapse-runtime

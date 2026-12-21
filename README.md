@@ -77,8 +77,10 @@ stage timers or the multi-camera benchmark scripts for end-to-end measurements.
 ## Linux images
 
 The [Linux image builder](image_builder/README.md) creates Synapse images from
-the latest supported Armbian Debian CLI minimal releases for Raspberry Pi 4/5,
-Radxa Dragon Q6A, Orange Pi 5 and Orange Pi 5 Plus. The **Synapse Linux images**
+Armbian Debian minimal releases. The [board registry](image_builder/boards.json)
+defines eight targets. Raspberry Pi 4, Pi 5, CM4 and CM5 share one image.
+The other targets are Dragon Q6A and Q8B, Orange Pi 5 and 5 Plus, ROCK 5B and
+5C, and Cubie A5E. The **Synapse Linux images**
 GitHub Actions workflow builds selected boards on demand, and builds every
 board and attaches the images to the GitHub release on `v*` tags.
 
@@ -95,11 +97,6 @@ CI follows [Bun's official GitHub Actions guide](https://bun.com/guides/runtime/
 using `oven-sh/setup-bun@v2`. GitHub's JavaScript actions retain their own
 GitHub-managed runtime; their versions have been updated to use Node.js 24
 instead of the deprecated Node.js 20 runtime.
-
-Pi 4 and Pi 5 use one shared `rpi4b` image, as declared in
-[Armbian's official reusable-board configuration](https://github.com/armbian/armbian.github.io/blob/main/release-targets/reusable.yml).
-The default image workflow builds four artifacts covering the five boards.
-Selecting Pi 5 explicitly resolves to the same shared Pi artifact.
 
 ## License
 

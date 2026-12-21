@@ -4,10 +4,9 @@
 
 """Tests for cross-platform direct-link detection."""
 
+import ipaddress
 from types import SimpleNamespace
 from unittest.mock import patch
-
-import ipaddress
 
 import synapse_installer.direct_connect as direct_connect
 from synapse_installer.direct_connect import (

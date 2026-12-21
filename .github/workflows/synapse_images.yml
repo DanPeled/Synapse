@@ -6,7 +6,7 @@ on:
       - image_builder/**
       - .github/workflows/synapse_images.yml
   push:
-    branches: [main, codex/synapse-image-builder]
+    branches: [main, codex/synapse-images-usb]
     tags: ["v*"]
     paths:
       - image_builder/**
@@ -45,7 +45,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - uses: actions/setup-python@v6
         env:
@@ -76,7 +76,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - id: select
         env:
@@ -96,7 +96,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - uses: actions/setup-python@v6
         env:
@@ -141,7 +141,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - uses: actions/setup-python@v6
         env:
@@ -183,7 +183,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - uses: actions/setup-python@v6
         env:
@@ -244,7 +244,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - uses: actions/download-artifact@v8
         env:
@@ -331,7 +331,7 @@ jobs:
       - name: Prepare audited TLS trust
         working-directory: ${{ github.workspace }}
         shell: bash
-        run: python image_builder/payload/tls_policy.py bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       # Narrow patterns: a bare synapse-* would also pull the build-only
       # synapse-image-wheel, synapse-python and synapse-wheelhouse artifacts.
