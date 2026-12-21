@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Guidance for AI agents working in this repository: **Synapse**, an FRC coprocessor
-vision runtime. This is a fork of `DanPeled/Synapse`.
+vision runtime.
 
 ## Repository map
 
@@ -20,11 +20,10 @@ vision runtime. This is a fork of `DanPeled/Synapse`.
 
 ## Remotes and branches
 
-- `upstream` = `DanPeled/Synapse` (canonical). `origin` = this fork.
-- `main` tracks `upstream/main`; keep it fast-forwarded to upstream.
-- `codex/synapse-image-builder` is the contribution branch for the image
-  builder. Keep it rebased on top of `main`. Never force-push it without
-  explicit confirmation.
+- The canonical repository is `DanPeled/Synapse`. Check `git remote -v` and
+  branch tracking before fetching or pushing from a fork.
+- Keep contribution branches current with canonical `main`. Never force-push
+  without explicit confirmation.
 
 ## JavaScript frontends — Bun only
 
@@ -103,8 +102,8 @@ Builds signed Armbian Debian **minimal** images with Synapse preinstalled.
    `synapse_manager`; `bun run build` / `build:headless` succeed.
 4. `python3 -m image_builder.build resolve --board <board>` resolves against
    the live Armbian index.
-5. `image_builder/tests` pass under pytest (CI runs them with pytest +
-   paramiko; `test_project_permissions` needs Linux root).
+5. `image_builder/tests` pass under pytest. The
+   `test_project_permissions` check needs Linux root.
 6. Git hygiene: no conflict markers, no `*.rej`/`*.orig`, no temp dirs
    (`.tmp-test`, `__pycache__` are never committed), `git fsck` clean.
 
