@@ -167,7 +167,9 @@ function parseDelimitedText(text: string, delimiter: string): string[][] {
 function JsonValue({ value }: { value: unknown }) {
   if (value === null) return <span className="text-orange-300">null</span>;
   if (typeof value === "string") {
-    return <span className="text-green-300 break-words">&quot;{value}&quot;</span>;
+    return (
+      <span className="text-green-300 break-words">&quot;{value}&quot;</span>
+    );
   }
   if (typeof value === "number" || typeof value === "boolean") {
     return <span className="text-sky-300">{String(value)}</span>;
@@ -192,7 +194,8 @@ function JsonValue({ value }: { value: unknown }) {
   }
   if (typeof value === "object") {
     const entries = Object.entries(value as Record<string, unknown>);
-    if (entries.length === 0) return <span className="text-zinc-400">{"{}"}</span>;
+    if (entries.length === 0)
+      return <span className="text-zinc-400">{"{}"}</span>;
     return (
       <details className="ml-3" open>
         <summary className="cursor-pointer text-zinc-300">
@@ -249,8 +252,15 @@ function CsvTableView({ content, name }: { content: string; name: string }) {
   }
 
   const [header, ...body] = rows;
-  const columnCount = Math.max(header.length, ...body.map((row) => row.length), 0);
-  const headers = Array.from({ length: columnCount }, (_, i) => header[i] ?? "");
+  const columnCount = Math.max(
+    header.length,
+    ...body.map((row) => row.length),
+    0,
+  );
+  const headers = Array.from(
+    { length: columnCount },
+    (_, i) => header[i] ?? "",
+  );
 
   return (
     <div className="flex-1 overflow-auto">
