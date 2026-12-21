@@ -6,6 +6,7 @@ import { useBackendContext } from "@/services/backend/backendContext";
 import {
   FileEntry,
   FilePreview,
+  fileUrl,
   joinFilePath,
   listFiles,
   parentFilePath,
@@ -66,16 +67,223 @@ function fileNameFromPath(path: string): string {
   return index === -1 ? normalized : normalized.slice(index + 1);
 }
 
-function formatPreviewContent(preview: FilePreview): string {
-  const content = preview.content ?? "";
-  if (preview.name.toLowerCase().endsWith(".json")) {
-    try {
-      return JSON.stringify(JSON.parse(content), null, 2);
-    } catch {
-      return content;
+type PreviewKind = "image" | "json" | "csv" | "pdf" | "text" | "binary";
+
+const IMAGE_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".bmp",
+  ".svg",
+  ".avif",
+  ".ico",
+]);
+
+function getFileExtension(path: string): string {
+  const name = fileNameFromPath(path).toLowerCase();
+  const index = name.lastIndexOf(".");
+  return index === -1 ? "" : name.slice(index);
+}
+
+function getPreviewKind(path: string): PreviewKind {
+  const ext = getFileExtension(path);
+  if (IMAGE_EXTENSIONS.has(ext)) return "image";
+  if (ext === ".json") return "json";
+  if (ext === ".csv" || ext === ".tsv") return "csv";
+  if (ext === ".pdf") return "pdf";
+  if (
+    [
+      ".txt",
+      ".md",
+      ".log",
+      ".yaml",
+      ".yml",
+      ".xml",
+      ".html",
+      ".css",
+      ".js",
+      ".ts",
+      ".tsx",
+      ".py",
+      ".ini",
+      ".cfg",
+      ".toml",
+      ".properties",
+    ].includes(ext)
+  ) {
+    return "text";
+  }
+  return "binary";
+}
+
+function parseDelimitedText(text: string, delimiter: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (inQuotes) {
+      if (char === '"' && text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (char === '"') {
+        inQuotes = false;
+      } else {
+        field += char;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inQuotes = true;
+    } else if (char === delimiter) {
+      row.push(field);
+      field = "";
+    } else if (char === "\n") {
+      row.push(field);
+      if (row.length > 1 || row[0] !== "") {
+        rows.push(row);
+      }
+      row = [];
+      field = "";
+    } else if (char === "\r") {
+      // ignore; \n handles line breaks
+    } else {
+      field += char;
     }
   }
-  return content;
+
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function JsonValue({ value }: { value: unknown }) {
+  if (value === null) return <span className="text-orange-300">null</span>;
+  if (typeof value === "string") {
+    return <span className="text-green-300 break-words">&quot;{value}&quot;</span>;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return <span className="text-sky-300">{String(value)}</span>;
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return <span className="text-zinc-400">[]</span>;
+    return (
+      <details className="ml-3" open>
+        <summary className="cursor-pointer text-zinc-300">
+          [{value.length}]
+        </summary>
+        <div className="ml-3 border-l border-zinc-800 pl-3">
+          {value.map((item, index) => (
+            <div key={index} className="py-0.5">
+              <span className="text-zinc-500">{index}: </span>
+              <JsonValue value={item} />
+            </div>
+          ))}
+        </div>
+      </details>
+    );
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (entries.length === 0) return <span className="text-zinc-400">{"{}"}</span>;
+    return (
+      <details className="ml-3" open>
+        <summary className="cursor-pointer text-zinc-300">
+          {"{"}
+          {entries.length}
+          {"}"}
+        </summary>
+        <div className="ml-3 border-l border-zinc-800 pl-3">
+          {entries.map(([key, item]) => (
+            <div key={key} className="py-0.5">
+              <span className="text-purple-300">{key}</span>
+              <span className="text-zinc-500">: </span>
+              <JsonValue value={item} />
+            </div>
+          ))}
+        </div>
+      </details>
+    );
+  }
+  return <span className="text-zinc-300">{String(value)}</span>;
+}
+
+function JsonTreeView({ content }: { content: string }) {
+  try {
+    const parsed = JSON.parse(content);
+    return (
+      <div className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed">
+        <JsonValue value={parsed} />
+      </div>
+    );
+  } catch (e) {
+    return (
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <div className="border-b border-zinc-800 px-4 py-2 text-xs text-amber-400">
+          Invalid JSON; showing raw content.
+        </div>
+        <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
+          {content}
+        </pre>
+      </div>
+    );
+  }
+}
+
+function CsvTableView({ content, name }: { content: string; name: string }) {
+  const delimiter = name.toLowerCase().endsWith(".tsv") ? "\t" : ",";
+  const rows = parseDelimitedText(content, delimiter);
+  if (rows.length === 0) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-400">
+        This file has no rows.
+      </div>
+    );
+  }
+
+  const [header, ...body] = rows;
+  const columnCount = Math.max(header.length, ...body.map((row) => row.length), 0);
+  const headers = Array.from({ length: columnCount }, (_, i) => header[i] ?? "");
+
+  return (
+    <div className="flex-1 overflow-auto">
+      <table className="min-w-full border-collapse font-mono text-xs">
+        <thead className="sticky top-0 bg-zinc-900">
+          <tr>
+            {headers.map((cell, index) => (
+              <th
+                key={index}
+                className="border-b border-r border-zinc-800 px-3 py-2 text-left font-semibold text-zinc-200 last:border-r-0"
+              >
+                {cell || `column ${index + 1}`}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {body.map((row, rowIndex) => (
+            <tr key={rowIndex} className="odd:bg-zinc-950 even:bg-zinc-900/40">
+              {headers.map((_, colIndex) => (
+                <td
+                  key={colIndex}
+                  className="border-b border-r border-zinc-800 px-3 py-1.5 align-top text-zinc-300 last:border-r-0"
+                >
+                  {row[colIndex] ?? ""}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 export function FileSettingControl({
@@ -147,6 +355,13 @@ export function FileSettingControl({
   const loadPreview = useCallback(
     async (path: string) => {
       if (!path) return;
+      const kind = getPreviewKind(path);
+      if (kind === "image" || kind === "pdf") {
+        setPreview(null);
+        setPreviewError(null);
+        setPreviewLoading(false);
+        return;
+      }
       setPreviewLoading(true);
       setPreviewError(null);
       try {
@@ -461,28 +676,94 @@ export function FileSettingControl({
           </Row>
 
           <div className="flex min-h-48 max-h-[60vh] flex-col overflow-hidden rounded-md border border-zinc-700 bg-zinc-950">
-            {previewLoading ? (
-              <div className="flex flex-1 items-center justify-center gap-2 p-6 text-zinc-400">
-                <Loader2 className="animate-spin" />
-                Loading file...
-              </div>
-            ) : previewError ? (
-              <div className="flex-1 overflow-auto whitespace-pre-wrap p-4 text-sm text-red-400">
-                {previewError}
-              </div>
-            ) : !preview ? null : !preview.isText ? (
-              <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-400">
-                This file is not text, so it can&apos;t be previewed.
-              </div>
-            ) : preview.content === "" ? (
-              <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-400">
-                This file is empty.
-              </div>
-            ) : (
-              <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre">
-                {formatPreviewContent(preview)}
-              </pre>
-            )}
+            {(() => {
+              const kind = getPreviewKind(preview?.path ?? previewPath);
+              const url = fileUrl(deviceinfo, previewPath);
+
+              if (kind === "image") {
+                return (
+                  <div className="flex flex-1 items-center justify-center overflow-auto p-4">
+                    <img
+                      src={url}
+                      alt={fileNameFromPath(previewPath)}
+                      className="max-h-full max-w-full rounded object-contain"
+                    />
+                  </div>
+                );
+              }
+
+              if (kind === "pdf") {
+                return (
+                  <iframe
+                    src={url}
+                    title={fileNameFromPath(previewPath)}
+                    className="min-h-96 w-full flex-1 bg-white"
+                  />
+                );
+              }
+
+              if (previewLoading) {
+                return (
+                  <div className="flex flex-1 items-center justify-center gap-2 p-6 text-zinc-400">
+                    <Loader2 className="animate-spin" />
+                    Loading file...
+                  </div>
+                );
+              }
+
+              if (previewError) {
+                return (
+                  <div className="flex-1 overflow-auto whitespace-pre-wrap p-4 text-sm text-red-400">
+                    {previewError}
+                  </div>
+                );
+              }
+
+              if (!preview) return null;
+
+              if (!preview.isText) {
+                return (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-zinc-400">
+                    <div>This file type can&apos;t be rendered inline.</div>
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline hover:text-zinc-200"
+                    >
+                      Open file
+                    </a>
+                  </div>
+                );
+              }
+
+              if (preview.content === "") {
+                return (
+                  <div className="flex flex-1 items-center justify-center p-6 text-sm text-zinc-400">
+                    This file is empty.
+                  </div>
+                );
+              }
+
+              if (kind === "json") {
+                return <JsonTreeView content={preview.content ?? ""} />;
+              }
+
+              if (kind === "csv") {
+                return (
+                  <CsvTableView
+                    content={preview.content ?? ""}
+                    name={preview.name}
+                  />
+                );
+              }
+
+              return (
+                <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words">
+                  {preview.content}
+                </pre>
+              );
+            })()}
           </div>
 
           {preview ? (
