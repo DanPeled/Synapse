@@ -81,7 +81,8 @@ Armbian Debian minimal releases. The [board registry](image_builder/boards.json)
 defines eight targets. Raspberry Pi 4, Pi 5, CM4 and CM5 share one image.
 The other targets are Dragon Q6A and Q8B, Orange Pi 5 and 5 Plus, ROCK 5B and
 5C, and Cubie A5E. The **Synapse Linux images**
-GitHub Actions workflow builds selected boards on demand, and builds every
+GitHub Actions workflow checks builder changes on pull requests, builds
+selected boards on demand, and builds every
 board and attaches the images to the GitHub release on `v*` tags.
 
 ## JavaScript development
