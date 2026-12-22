@@ -87,7 +87,8 @@ Builds signed Armbian Debian **minimal** images with Synapse preinstalled.
 
 - `publish_pypi.yml` runs on `v*` tags plus manual dispatch;
   `synapselib_dev_release.yml` runs on pushes to `main` touching `synapse_lib`;
-  the PR labeler is manual-only and requires a PR number.
+  the PR labeler runs automatically on pull requests (fork PRs are
+  skipped; label them via a manual dispatch with a PR number).
 - Action versions are kept current (`actions/checkout@v6`,
   `setup-python@v6`, `setup-java@v5`, `cache@v5`, `upload-artifact@v7`,
   `download-artifact@v8`, `oven-sh/setup-bun@v2`); validation workflows use
