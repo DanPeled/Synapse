@@ -26,17 +26,26 @@
 - `synapse_net`: Contains the networking library for the runtime, including NetworkTables and socket communication, as well as Protocol Buffers message definitions.
 - `synapse_lib` Contains the vendordep library for the robot to communicate with the Synapse runtime.
 - `synapse_ui`: Contains the graphical user interface (UI) for interacting with the Synapse runtime.
-- `synapse_imager`: Builds release images for coprocessors with the runtime and a sample project preinstalled.
+- `image_builder`: Builds signed Synapse images for coprocessors with the runtime and a sample project preinstalled.
 - `synapse_gradle_plugin`: GradleRIO plugin that deploys the Synapse coprocessor project with robot code and runs Synapse simulation alongside robot simulation. Published through [JitPack](https://jitpack.io/#DanPeled/Synapse); see [its README](synapse_gradle_plugin/README.md).
 
 ## Direct coprocessor connection
 
-Synapse images support USB gadget mode on boards with a USB device-mode port.
-Connect the coprocessor directly to a computer with a USB cable and it appears
-as both a USB Ethernet adapter (for SSH, deploy, and the dashboard) and a USB
-mass-storage drive (for files). Link-local addressing and multi-interface
-discovery mean no manual network setup is needed on Windows, macOS, or Linux.
-See [the imager README](synapse_imager/README.md#direct-usb--ethernet-connection-usb-gadget-mode)
+On boards with a device-mode USB-C port (Raspberry Pi 4/5, CM4/CM5, Orange Pi 5
+/ 5 Plus, ROCK 5B, Cubie A5E), the Synapse image runs a USB-C Ethernet gadget
+(CDC-NCM, with RNDIS as a fallback configuration). Connect the board to a
+computer with a USB data cable: the board is `10.12.194.1/28` and runs a DHCP
+server on that link, so the computer gets an address automatically and SSH,
+deploy, and the dashboard work with no driver installs or network setup on
+Windows 11, macOS 15 or later, and Linux. Open http://10.12.194.1:3000 if mDNS
+is unavailable. Log in with `root`/`root` or `synapse`/`synapse`.
+
+Boards without a device-mode USB-C port (ROCK 5C, Dragon Q6A/Q8B)
+can be connected straight to a computer's Ethernet port instead: with no DHCP
+server both ends pick IPv4 link-local addresses, and the board tries
+`169.254.194.1` first on its built-in Ethernet. Open http://synapse.local:3000,
+or http://169.254.194.1:3000 if mDNS is unavailable.
+See [the image builder hardware notes](image_builder/HARDWARE.md#ethernet-and-usb-c)
 for details.
 
 ## Performance profiling
@@ -64,6 +73,31 @@ python scripts/profile_runtime_hotpaths.py --case color_process_frame
 The benchmark excludes camera I/O and result publication so it can be compared
 across machines and dependency versions without hardware variance. Use the
 stage timers or the multi-camera benchmark scripts for end-to-end measurements.
+
+## Linux images
+
+The [Linux image builder](image_builder/README.md) creates Synapse images from
+Armbian Debian minimal releases. The [board registry](image_builder/boards.json)
+defines eight targets. Raspberry Pi 4, Pi 5, CM4 and CM5 share one image.
+The other targets are Dragon Q6A and Q8B, Orange Pi 5 and 5 Plus, ROCK 5B and
+5C, and Cubie A5E. The **Synapse Linux images**
+GitHub Actions workflow checks builder changes on pull requests, builds
+selected boards on demand, and builds every
+board and attaches the images to the GitHub release on `v*` tags.
+
+## JavaScript development
+
+Use Bun 1.4.5, pinned in `.bun-version` and each frontend's `packageManager`.
+In `synapse_ui`, `synapse_sim`, or `synapse_manager`, run
+`bun install --frozen-lockfile` followed by `bun run build` or `bun run dev`.
+The frontend scripts explicitly use Bun's runtime; a separate Node.js or npm
+installation is not required for these project commands. Bun text lockfiles
+replace the previous npm and pnpm lockfiles.
+
+CI follows [Bun's official GitHub Actions guide](https://bun.com/guides/runtime/cicd)
+using `oven-sh/setup-bun@v2`. GitHub's JavaScript actions retain their own
+GitHub-managed runtime; their versions have been updated to use Node.js 24
+instead of the deprecated Node.js 20 runtime.
 
 ## License
 

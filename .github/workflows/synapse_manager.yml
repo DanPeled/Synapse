@@ -9,29 +9,30 @@ on:
     paths:
       - "synapse_manager/**"
 
-env:
-  # npm's default retry budget is too small for flaky CI networks. These make
-  # transient ECONNRESET/ETIMEDOUT failures recover instead of failing the job.
-  NPM_CONFIG_FETCH_RETRIES: "5"
-  NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "20000"
-  NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "120000"
-  NPM_CONFIG_FETCH_RETRY_FACTOR: "2"
-
 jobs:
   format:
     name: Format + Lint
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+
+      - name: Prepare audited TLS trust
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
           components: rustfmt
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
           workspaces: synapse_manager/src-tauri
 
@@ -39,18 +40,24 @@ jobs:
         working-directory: synapse_manager/src-tauri
         run: cargo fmt --all -- --check
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
-          node-version: 20
+          bun-version: "1.4.5"
+
+      - name: Verify Bun certificate distrust
+        working-directory: ${{ github.workspace }}
+        run: bun image_builder/check_runtime.ts
 
       - name: Install frontend deps
         working-directory: synapse_manager
-        run: npm ci
+        run: bun install --frozen-lockfile
 
       - name: Prettier check
         working-directory: synapse_manager
-        run: npx prettier . --check
+        run: bunx --bun prettier . --check
 
   build:
     name: Build (${{ matrix.os }})
@@ -62,7 +69,12 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+
+      - name: Prepare audited TLS trust
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
 
       - name: Install Linux dependencies (Tauri)
         if: matrix.os == 'ubuntu-latest'
@@ -78,9 +90,13 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        env:
+          NODE_OPTIONS: --use-openssl-ca
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
           workspaces: synapse_manager/src-tauri
 
@@ -88,17 +104,21 @@ jobs:
         working-directory: synapse_manager/src-tauri
         run: cargo build --release
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        env:
+          NODE_OPTIONS: --use-openssl-ca
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: synapse_manager/package-lock.json
+          bun-version: "1.4.5"
+
+      - name: Verify Bun certificate distrust
+        working-directory: ${{ github.workspace }}
+        run: bun image_builder/check_runtime.ts
 
       - name: Install frontend deps
         working-directory: synapse_manager
-        run: npm ci
+        run: bun install --frozen-lockfile
 
       - name: Build frontend
         working-directory: synapse_manager
-        run: npm run build
+        run: bun run build

@@ -14,6 +14,7 @@ from typing import Optional
 from synapse.log import err, info
 
 CHECK_INTERVAL: int = 5
+IMAGE_STATIC_IP = Path("/usr/lib/synapse-image/static-ip")
 
 
 InterfaceName = str
@@ -171,6 +172,8 @@ class NetworkingManager:
 
     @classmethod
     def _detectBackend(cls) -> str:
+        if IMAGE_STATIC_IP.is_file():
+            return "image"
         if shutil.which("nmcli") and cls._networkManagerIsRunning():
             return "networkmanager"
         if shutil.which("netplan") and Path("/etc/netplan").is_dir():
@@ -299,28 +302,26 @@ class NetworkingManager:
     @classmethod
     def _applyNetplan(cls, address: StaticAddress) -> None:
         prefix = f"ethernets.{address.interface}"
-        cls._runCommand(
-            cls._sudo(
-                [
-                    "netplan",
-                    "set",
-                    "--origin-hint",
-                    "synapse-static",
-                    f"{prefix}.dhcp4=true",
-                ]
+        # This definition replaces any catch-all for the interface, so keep
+        # DHCP, link-local addressing for direct cables, and a non-blocking
+        # boot when the cable is unplugged.
+        for setting in (
+            "dhcp4=true",
+            "link-local=[ipv4,ipv6]",
+            "optional=true",
+            f"addresses=[{address.cidr}]",
+        ):
+            cls._runCommand(
+                cls._sudo(
+                    [
+                        "netplan",
+                        "set",
+                        "--origin-hint",
+                        "synapse-static",
+                        f"{prefix}.{setting}",
+                    ]
+                )
             )
-        )
-        cls._runCommand(
-            cls._sudo(
-                [
-                    "netplan",
-                    "set",
-                    "--origin-hint",
-                    "synapse-static",
-                    f"{prefix}.addresses=[{address.cidr}]",
-                ]
-            )
-        )
         cls._runCommand(cls._sudo(["netplan", "apply"]))
 
     @classmethod
@@ -448,12 +449,18 @@ class NetworkingManager:
                 except NetworkCommandError as e:
                     err(f"Failed to remove previous static IP {previous.cidr}: {e}")
 
-            with self._lock:
-                self._current = None
-                self._backend = None
+            # The appliance helper rolls back a failed replacement. Keep the
+            # previous address available for a subsequent removal in that case.
+            if backend != "image":
+                with self._lock:
+                    self._current = None
+                    self._backend = None
 
             try:
-                if backend == "networkmanager":
+                if backend == "image":
+                    command = [str(IMAGE_STATIC_IP), "set", address.interface, address.cidr]
+                    self._runCommand(self._sudo(command))
+                elif backend == "networkmanager":
                     self._applyNetworkManager(address)
                 elif backend == "netplan":
                     self._applyNetplan(address)
@@ -486,7 +493,10 @@ class NetworkingManager:
                 return True
 
             try:
-                if backend == "networkmanager":
+                if backend == "image":
+                    command = [str(IMAGE_STATIC_IP), "clear", current.interface]
+                    self._runCommand(self._sudo(command))
+                elif backend == "networkmanager":
                     self._clearNetworkManager(current)
                 elif backend == "netplan":
                     self._clearNetplan(current)

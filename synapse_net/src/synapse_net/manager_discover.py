@@ -20,8 +20,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import psutil
 import synapse.log as log
-from synapse.hardware.metrics import Platform
 from synapse.util import getIP
+
+# IPv4 link-local range used by direct Ethernet cables; the image tries
+# 169.254.194.1 first on its built-in Ethernet.
+LINK_LOCAL_NETWORK = ipaddress.IPv4Network("169.254.0.0/16")
+
+# Subnet the Synapse image assigns to its USB-C Ethernet gadget
+# (10.12.194.1/28 with a DHCP server on the link; see
+# image_builder/payload/network/05-synapse-usb-gadget.network).
+GADGET_NETWORK = ipaddress.IPv4Network("10.12.194.0/28")
 
 
 def _localIPv4Addresses() -> List[str]:
@@ -34,6 +42,19 @@ def _localIPv4Addresses() -> List[str]:
                 if address not in addresses:
                     addresses.append(address)
     return addresses
+
+
+def _isDirectLinkAddress(address: str) -> bool:
+    """Whether an address belongs to a direct link to a Synapse coprocessor.
+
+    Direct links are IPv4 link-local (direct Ethernet cable) or on the
+    image's USB-C gadget subnet (10.12.194.0/28).
+    """
+    try:
+        addr = ipaddress.IPv4Address(address)
+    except ipaddress.AddressValueError:
+        return False
+    return addr in LINK_LOCAL_NETWORK or addr in GADGET_NETWORK
 
 
 def _sameNetwork(address: str, peer: str) -> bool:
@@ -113,7 +134,6 @@ class UDPDeviceResponder:
                 "team_number": self.team_number,
                 "version": self.version,
                 "username": self.user,
-                "directLink": Platform.supportsUsbGadget(),
             }
             self._staticCachedAt = now
         return dict(self._cachedStatic)
@@ -122,8 +142,10 @@ class UDPDeviceResponder:
         now = time.monotonic()
         addresses = self._getAddressesCached(now)
         response = self._getStaticCached(now)
-        response["ip"] = chooseReplyAddress(sender, addresses)
+        ip = chooseReplyAddress(sender, addresses)
+        response["ip"] = ip
         response["addresses"] = addresses
+        response["directLink"] = _isDirectLinkAddress(ip) or _isDirectLinkAddress(sender)
         return response
 
     def handlePacket(self, data: bytes, addr: Tuple[str, int]):

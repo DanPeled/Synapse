@@ -1,0 +1,34 @@
+// Radxa Cubie A5E (Allwinner A527), Armbian mainline sun55i-a527-cubie-a5e.dtb.
+// Header pins 24/23/19/21 are PB11-PB14 = SPI1 CS0/CLK/MOSI/MISO, all on pin
+// function 4 (Allwinner sun55iw3 pin table; Radxa 40-pin GPIO documentation).
+// The base tree has spi1 disabled and no PB pin group for it, so this overlay
+// adds the group and a userspace SPI child bound to spidev by 60-synapse-io.rules.
+/dts-v1/;
+/plugin/;
+/ {
+    fragment@0 {
+        target = <&pio>;
+        __overlay__ {
+            synapse_spi1_pb_pins: synapse-spi1-pb-pins {
+                pins = "PB11", "PB12", "PB13", "PB14";
+                function = "spi1";
+                allwinner,pinmux = <4>;
+            };
+        };
+    };
+    fragment@1 {
+        target = <&spi1>;
+        __overlay__ {
+            pinctrl-names = "default";
+            pinctrl-0 = <&synapse_spi1_pb_pins>;
+            status = "okay";
+            #address-cells = <1>;
+            #size-cells = <0>;
+            synapse_spi: userspace-spi@0 {
+                compatible = "synapse,userspace-spi";
+                reg = <0>;
+                spi-max-frequency = <10000000>;
+            };
+        };
+    };
+};

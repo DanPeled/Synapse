@@ -8,7 +8,16 @@ updates:
     directory: "/ui/synapseui"
     schedule:
       interval: "weekly"
-  - package-ecosystem: "npm"
+  - package-ecosystem: "bun"
     directory: "/synapse_sim"
+    schedule:
+      interval: "weekly"
+
+  - package-ecosystem: "bun"
+    directory: "/synapse_ui"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "bun"
+    directory: "/synapse_manager"
     schedule:
       interval: "weekly"
