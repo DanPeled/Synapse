@@ -20,6 +20,15 @@
 [Documentation](https://danpeled.gitbook.io/synapse/)
 [Discord Server](https://discord.gg/zHJRV8Stj3)
 
+## Workflow scheduling
+
+Build and test workflows remain automatic. Superseded validation runs are
+cancelled when a newer commit arrives on the same branch or pull request.
+PR labeling is manual-only under Actions and requires a pull request number.
+PyPI publishing runs on `v*` tags. The SynapseLib development release runs
+on pushes to `main` that touch the library. Both support manual dispatch.
+Desktop manager releases run on `v*` tags.
+
 ## Project Structure
 
 - `synapse_core`: Contains the core Python library for Synapse.

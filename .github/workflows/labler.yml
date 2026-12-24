@@ -2,13 +2,19 @@ name: "Pull Request Labeler"
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pull_request_number:
+        description: Pull request to label (manual runs, e.g. fork PRs)
+        type: number
+        required: false
 
 jobs:
   triage:
     # Fork PRs get a read-only GITHUB_TOKEN on pull_request events, so the
-    # labeler cannot apply labels from a fork. Skip instead of failing; to label
-    # fork PRs, allow pull_request_target through a repository Actions policy.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # labeler cannot apply labels from a fork; skip those automatically and
+    # use the manual workflow_dispatch run with a PR number instead.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       pull-requests: write
@@ -18,5 +24,12 @@ jobs:
         uses: actions/checkout@v4
 
       - uses: actions/labeler@v7
+        if: github.event_name == 'pull_request'
         with:
           sync-labels: true
+
+      - uses: actions/labeler@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          sync-labels: true
+          pr-number: ${{ inputs.pull_request_number }}
