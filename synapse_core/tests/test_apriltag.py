@@ -773,5 +773,61 @@ class TestApriltagTargetSelection(unittest.TestCase):
         pipeline.processTarget(None)
 
         self.assertEqual(published, [("tag_id", 7), ("tag_id", -1)])
+
+
+def test_pose_strategy_defaults_to_coprocessor_final_only():
+    from synapse.pipelines.apriltag.apriltag_pipeline import ApriltagPoseStrategy
+
+    settings = ApriltagPipelineSettings()
+    assert settings.getSetting(settings.pose_estimation_strategy) == 0
+    assert ApriltagPoseStrategy.fromValue(0) == ApriltagPoseStrategy.kCoprocessorFinalOnly
+    assert ApriltagPoseStrategy.fromValue(99) == ApriltagPoseStrategy.kCoprocessorFinalOnly
+
+
+def test_stick_to_ground_is_disabled_when_camera_pose_is_disabled():
+    settings = ApriltagPipelineSettings()
+    api = settings.getAPI()
+
+    assert "stick_to_ground" not in api.getDisabledSettings()
+
+    result = api.setValue("publish_camera_field_pose", False)
+    assert result.isValid
+    assert "stick_to_ground" in api.getDisabledSettings()
+
+    result = api.setValue("publish_camera_field_pose", True)
+    assert result.isValid
+    assert "stick_to_ground" not in api.getDisabledSettings()
+
+
+def test_final_only_strategy_publishes_combined_pose_without_tag_estimates(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "field.json").write_text(json.dumps(_fieldJson(1, 16.0)))
+    pipeline = _pipelineWithFieldMap(monkeypatch, tmp_path, "field.json")
+
+    detections = [_detection(1, 100, 100)]
+    cameraPose = Pose3d(Translation3d(5.0, 2.0, 0.5), Rotation3d(0.0, 0.0, 0.0))
+    img = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    with (
+        patch.object(pipeline.apriltagDetector, "detect", return_value=detections),
+        patch.object(
+            pipeline.poseEstimator,
+            "estimate",
+            return_value=CameraPoseEstimate(0.25, cameraPose),
+        ) as estimate,
+        patch.object(pipeline, "setDataValue"),
+        patch.object(pipeline, "setResults") as setResults,
+    ):
+        assert pipeline.processFrame(img, 0.0) is img
+
+    estimate.assert_called_once()
+    payload = setResults.call_args.args[0]
+    assert payload["cameraEstimate_fieldSpace"] is cameraPose
+    assert payload["reprojection_error"] == 0.25
+    assert len(payload["tags"]) == 1
+    assert set(payload["tags"][0]) == {"tag_id", "hamming", "tagPose_screenSpace"}
+
+
 if __name__ == "__main__":
     unittest.main()
