@@ -15,7 +15,9 @@ describe("disabled settings proto codecs", () => {
       disabledSettings: ["first", "second"],
     });
 
-    const decoded = PipelineProto.decode(PipelineProto.encode(message).finish());
+    const decoded = PipelineProto.decode(
+      PipelineProto.encode(message).finish(),
+    );
     expect(decoded.disabledSettings).toEqual(["first", "second"]);
     expect(PipelineProto.fromJSON(PipelineProto.toJSON(message))).toEqual(
       message,
