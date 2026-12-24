@@ -30,6 +30,8 @@ export interface PipelineProto {
   /** Map of setting keys to their actual configured values for this pipeline instance */
   settingsValues: { [key: string]: SettingValueProto };
   cameraid: number;
+  /** Setting keys currently disabled by other settings for this pipeline instance */
+  disabledSettings: string[];
 }
 
 export interface PipelineProto_SettingsValuesEntry {
@@ -79,6 +81,13 @@ export interface PipelineResultProto {
   /** The value of the result */
   value: SettingValueProto | undefined;
   cameraid: number;
+}
+
+/** Message reporting which settings are currently disabled for a pipeline instance */
+export interface SetDisabledSettingsMessageProto {
+  pipelineIndex: number;
+  cameraid: number;
+  disabledSettings: string[];
 }
 
 export interface RemovePipelineMessageProto {
@@ -177,7 +186,14 @@ export const PipelineTypeProto: MessageFns<PipelineTypeProto> = {
 };
 
 function createBasePipelineProto(): PipelineProto {
-  return { name: "", index: 0, type: "", settingsValues: {}, cameraid: 0 };
+  return {
+    name: "",
+    index: 0,
+    type: "",
+    settingsValues: {},
+    cameraid: 0,
+    disabledSettings: [],
+  };
 }
 
 export const PipelineProto: MessageFns<PipelineProto> = {
@@ -202,6 +218,9 @@ export const PipelineProto: MessageFns<PipelineProto> = {
     });
     if (message.cameraid !== 0) {
       writer.uint32(40).uint32(message.cameraid);
+    }
+    for (const v of message.disabledSettings) {
+      writer.uint32(50).string(v!);
     }
     return writer;
   },
@@ -260,6 +279,14 @@ export const PipelineProto: MessageFns<PipelineProto> = {
           message.cameraid = reader.uint32();
           continue;
         }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.disabledSettings.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -283,6 +310,9 @@ export const PipelineProto: MessageFns<PipelineProto> = {
           }, {})
         : {},
       cameraid: isSet(object.cameraid) ? globalThis.Number(object.cameraid) : 0,
+      disabledSettings: globalThis.Array.isArray(object?.disabledSettings)
+        ? object.disabledSettings.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -309,6 +339,9 @@ export const PipelineProto: MessageFns<PipelineProto> = {
     if (message.cameraid !== 0) {
       obj.cameraid = Math.round(message.cameraid);
     }
+    if (message.disabledSettings?.length) {
+      obj.disabledSettings = message.disabledSettings;
+    }
     return obj;
   },
 
@@ -333,6 +366,7 @@ export const PipelineProto: MessageFns<PipelineProto> = {
       return acc;
     }, {});
     message.cameraid = object.cameraid ?? 0;
+    message.disabledSettings = object.disabledSettings?.map((e) => e) || [];
     return message;
   },
 };
@@ -1111,6 +1145,116 @@ export const RemovePipelineMessageProto: MessageFns<RemovePipelineMessageProto> 
       const message = createBaseRemovePipelineMessageProto();
       message.removePipelineIndex = object.removePipelineIndex ?? 0;
       message.cameraid = object.cameraid ?? 0;
+      return message;
+    },
+  };
+
+function createBaseSetDisabledSettingsMessageProto(): SetDisabledSettingsMessageProto {
+  return { pipelineIndex: 0, cameraid: 0, disabledSettings: [] };
+}
+
+export const SetDisabledSettingsMessageProto: MessageFns<SetDisabledSettingsMessageProto> =
+  {
+    encode(
+      message: SetDisabledSettingsMessageProto,
+      writer: BinaryWriter = new BinaryWriter(),
+    ): BinaryWriter {
+      if (message.pipelineIndex !== 0) {
+        writer.uint32(8).uint32(message.pipelineIndex);
+      }
+      if (message.cameraid !== 0) {
+        writer.uint32(16).uint32(message.cameraid);
+      }
+      for (const v of message.disabledSettings) {
+        writer.uint32(26).string(v!);
+      }
+      return writer;
+    },
+
+    decode(
+      input: BinaryReader | Uint8Array,
+      length?: number,
+    ): SetDisabledSettingsMessageProto {
+      const reader =
+        input instanceof BinaryReader ? input : new BinaryReader(input);
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseSetDisabledSettingsMessageProto();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.pipelineIndex = reader.uint32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.cameraid = reader.uint32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.disabledSettings.push(reader.string());
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    },
+
+    fromJSON(object: any): SetDisabledSettingsMessageProto {
+      return {
+        pipelineIndex: isSet(object.pipelineIndex)
+          ? globalThis.Number(object.pipelineIndex)
+          : 0,
+        cameraid: isSet(object.cameraid)
+          ? globalThis.Number(object.cameraid)
+          : 0,
+        disabledSettings: globalThis.Array.isArray(object?.disabledSettings)
+          ? object.disabledSettings.map((e: any) => globalThis.String(e))
+          : [],
+      };
+    },
+
+    toJSON(message: SetDisabledSettingsMessageProto): unknown {
+      const obj: any = {};
+      if (message.pipelineIndex !== 0) {
+        obj.pipelineIndex = Math.round(message.pipelineIndex);
+      }
+      if (message.cameraid !== 0) {
+        obj.cameraid = Math.round(message.cameraid);
+      }
+      if (message.disabledSettings?.length) {
+        obj.disabledSettings = message.disabledSettings;
+      }
+      return obj;
+    },
+
+    create<I extends Exact<DeepPartial<SetDisabledSettingsMessageProto>, I>>(
+      base?: I,
+    ): SetDisabledSettingsMessageProto {
+      return SetDisabledSettingsMessageProto.fromPartial(base ?? ({} as any));
+    },
+    fromPartial<
+      I extends Exact<DeepPartial<SetDisabledSettingsMessageProto>, I>,
+    >(object: I): SetDisabledSettingsMessageProto {
+      const message = createBaseSetDisabledSettingsMessageProto();
+      message.pipelineIndex = object.pipelineIndex ?? 0;
+      message.cameraid = object.cameraid ?? 0;
+      message.disabledSettings = object.disabledSettings?.map((e) => e) || [];
       return message;
     },
   };

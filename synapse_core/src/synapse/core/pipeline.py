@@ -540,6 +540,7 @@ def pipelineToProto(inst: Pipeline, index: int, cameraId: CameraID) -> PipelineP
         for key, setting in api.settings.items()
     }
 
+    cameraAPI: Optional[SettingsAPI] = None
     cameraSettings = inst.getCameraSettings()
     if cameraSettings:
         cameraAPI = cameraSettings.getAPI()
@@ -550,12 +551,17 @@ def pipelineToProto(inst: Pipeline, index: int, cameraId: CameraID) -> PipelineP
             }
         )
 
+    disabledSettings = set(api.getDisabledSettings())
+    if cameraAPI is not None:
+        disabledSettings.update(cameraAPI.getDisabledSettings())
+
     return PipelineProto(
         name=inst.name,
         index=index,
         type=type(inst).__name__,
         settings_values=settingsValues,
         cameraid=cameraId,
+        disabled_settings=sorted(disabledSettings),
     )
 
 

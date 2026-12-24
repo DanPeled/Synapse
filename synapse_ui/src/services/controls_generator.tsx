@@ -81,6 +81,10 @@ function GeneratedSettingControl({
     });
   };
 
+  const disabled =
+    locked ||
+    Boolean(selectedPipeline?.disabledSettings?.includes(setting.name));
+
   return (
     <GenerateControl
       setting={setting}
@@ -91,8 +95,19 @@ function GeneratedSettingControl({
         settingValueToProto("")
       }
       defaultValue={setting.default}
-      locked={locked}
+      locked={disabled}
     />
+  );
+}
+
+export function isSettingDisabled(
+  settingName: string,
+  selectedPipeline?: PipelineProto,
+  locked?: boolean,
+): boolean {
+  return (
+    Boolean(locked) ||
+    Boolean(selectedPipeline?.disabledSettings?.includes(settingName))
   );
 }
 
@@ -100,6 +115,9 @@ export function generateControlFromSettingMeta({
   setting,
   ...props
 }: GeneratedSettingControlProps) {
+  if (isSettingDisabled(setting.name, props.selectedPipeline, props.locked)) {
+    return undefined;
+  }
   return (
     <GeneratedSettingControl
       key={setting.name + setting.category}
@@ -294,6 +312,7 @@ export function GenerateControl({
               onClick={() => {
                 setValue(SettingValueProto.create({ boolValue: true }));
               }}
+              disabled={locked}
             >
               {settingName}
             </Button>

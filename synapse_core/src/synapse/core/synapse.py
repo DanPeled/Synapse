@@ -10,7 +10,7 @@ import threading
 import traceback
 from multiprocessing import Process
 from pathlib import Path
-from typing import Any, Final, List, Optional, Tuple, TypeAlias, cast
+from typing import Any, Dict, Final, List, Optional, Tuple, TypeAlias, cast
 
 import psutil
 from synapse.__version__ import SYNAPSE_VERSION
@@ -31,6 +31,7 @@ from synapse_net.generated.messages.v1 import (
     SetCameraRecordingStatusMessageProto,
     SetConnectionInfoProto,
     SetDefaultPipelineMessageProto,
+    SetDisabledSettingsMessageProto,
     SetNetworkSettingsProto,
     SetPipelineIndexMessageProto,
     SetPipelineNameMessageProto,
@@ -719,6 +720,44 @@ class Synapse:
         self.runtimeHandler.cameraHandler.onCameraStreamChanged.add(
             onCameraStreamChanged
         )
+        self._lastDisabledSettings: Dict[
+            Tuple[CameraID, PipelineID, int], List[str]
+        ] = {}
+
+        def onSettingChanged(prop: str, value: Any, cameraIndex: CameraID) -> None:
+            pipelineIndex = self.runtimeHandler.pipelineBindings.get(cameraIndex)
+            if pipelineIndex is None:
+                return
+            pipeline = self.runtimeHandler.pipelineHandler.getPipeline(
+                pipelineIndex, cameraIndex
+            )
+            if pipeline is None:
+                return
+
+            disabled = set(pipeline.settings.getAPI().getDisabledSettings())
+            cameraSettings = pipeline.getCameraSettings()
+            if cameraSettings:
+                disabled.update(cameraSettings.getAPI().getDisabledSettings())
+            disabledList = sorted(disabled)
+
+            # Include the pipeline instance so switching pipeline types or
+            # recreating a pipeline cannot leave a stale cached state.
+            key = (cameraIndex, pipelineIndex, id(pipeline))
+            if self._lastDisabledSettings.get(key) == disabledList:
+                return
+            self._lastDisabledSettings[key] = disabledList
+            self.websocket.sendToAllSync(
+                createMessage(
+                    MessageTypeProto.SET_DISABLED_SETTINGS,
+                    SetDisabledSettingsMessageProto(
+                        pipeline_index=pipelineIndex,
+                        cameraid=cameraIndex,
+                        disabled_settings=disabledList,
+                    ),
+                )
+            )
+
+        self.runtimeHandler.onSettingChanged.add(onSettingChanged)
         self.runtimeHandler.onSettingChangedFromNT.add(onSettingChangedInNt)
         self.runtimeHandler.onPipelineChanged.add(onPipelineIndexChangedInNt)
         self.runtimeHandler.pipelineHandler.onDefaultPipelineSet.add(

@@ -366,6 +366,23 @@ export const BackendContextProvider: React.FC<BackendContextProviderProps> = ({
 
             break;
           }
+          case MessageTypeProto.MESSAGE_TYPE_PROTO_SET_DISABLED_SETTINGS: {
+            const disabledInfo = messageObj.setDisabledSettings!;
+            const pipelinesMap = new Map(stateRef.current.pipelines);
+            const cameraPipelines = new Map(
+              pipelinesMap.get(disabledInfo.cameraid) ?? [],
+            );
+            const existing = cameraPipelines.get(disabledInfo.pipelineIndex);
+            if (existing !== undefined) {
+              cameraPipelines.set(disabledInfo.pipelineIndex, {
+                ...existing,
+                disabledSettings: disabledInfo.disabledSettings,
+              });
+              pipelinesMap.set(disabledInfo.cameraid, cameraPipelines);
+              setters.setPipelines(pipelinesMap);
+            }
+            break;
+          }
           case MessageTypeProto.MESSAGE_TYPE_PROTO_SEND_PIPELINE_TYPES: {
             const types: PipelineTypeProto[] = messageObj.pipelineTypeInfo;
             const newMap = new Map(types.map((type) => [type.type, type]));

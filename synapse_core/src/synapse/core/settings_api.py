@@ -6,11 +6,12 @@
 import copy
 import json
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import (
     Any,
+    Callable,
     Dict,
     Generic,
     Iterable,
@@ -48,7 +49,7 @@ from synapse_net.generated.settings.v1 import (
 )
 
 from ..bcolors import MarkupColors
-from ..log import err
+from ..log import err, warn
 from ..stypes import CameraID, PipelineID, PropertyMetaDict
 from .camera.synapse_camera import SynapseCamera
 from .camera_factory import CameraPropKeys
@@ -912,6 +913,26 @@ class Setting(Generic[TConstraintType, TSettingValueType]):
     defaultValue: TSettingValueType
     description: Optional[str] = None
     category: Optional[str] = None
+    _disabledConditions: Tuple[
+        Tuple[Tuple[Union["Setting", str], ...], Callable[["SettingsAPI"], bool]], ...
+    ] = field(default_factory=tuple, repr=False, compare=False)
+
+    def boundedTo(
+        self,
+        bounded: Iterable[Union["Setting", str]],
+        check: Callable[["SettingsAPI"], bool],
+    ) -> "Setting[TConstraintType, TSettingValueType]":
+        """Disable this setting when ``check`` returns True for ``bounded`` values.
+
+        ``bounded`` lists the settings that control this setting's availability,
+        either as ``Setting`` objects or string keys. ``check`` receives the
+        current ``SettingsAPI`` so it can inspect the values of those settings
+        (via ``getValue`` or ``getSetting``), and is re-evaluated whenever any
+        setting changes. Chainable on ``settingField(...)``.
+        """
+        dependencies = tuple(bounded)
+        self._disabledConditions += ((dependencies, check),)
+        return self
 
     def validate(self, value: SettingsValue) -> ValidationResult:
         return self.constraint.validate(value)
@@ -982,27 +1003,27 @@ class SettingsAPI:
 
         return result
 
-    def getSetting(self, prop: str) -> Optional[Setting]:
-        """Retrieves the setting object for a given key.
+    def getSetting(self, prop: Union[str, Setting]) -> Optional[Setting]:
+        """Retrieves the setting object for a given key or Setting template.
 
         Args:
-            prop (str): The key of the setting to retrieve.
+            prop (Union[str, Setting]): The key or Setting to retrieve.
 
         Returns:
             Optional[Setting]: The Setting object if found, otherwise None.
         """
-        return self.settings.get(prop)
+        return self.settings.get(prop.key if isinstance(prop, Setting) else prop)
 
-    def getValue(self, key: str) -> Any:
+    def getValue(self, key: Union[str, Setting]) -> Any:
         """Retrieves the current value of a setting.
 
         Args:
-            key (str): The key of the setting to retrieve.
+            key (Union[str, Setting]): The key or Setting to retrieve.
 
         Returns:
             Any: The current value assigned to the setting, or None if not set.
         """
-        return self.values.get(key)
+        return self.values.get(key.key if isinstance(key, Setting) else key)
 
     def serialize(self) -> str:
         """Serializes all settings and their current values to a JSON string.
@@ -1017,6 +1038,31 @@ class SettingsAPI:
             "values": self.values,
         }
         return json.dumps(settings_data, indent=2)
+
+    def getDisabledSettings(self) -> List[str]:
+        """Return setting keys whose bound conditions currently evaluate True.
+
+        Conditions are declared with ``Setting.boundedTo(bounded=[...], check=...)``
+        and resolved against the current values on every call.
+        """
+        disabled: List[str] = []
+        for key, setting in self.settings.items():
+            for dependencies, check in setting._disabledConditions:
+                dependencyKeys = [
+                    dependency.key if isinstance(dependency, Setting) else dependency
+                    for dependency in dependencies
+                ]
+                if not any(dependency in self.values for dependency in dependencyKeys):
+                    continue
+                try:
+                    shouldDisable = bool(check(self))
+                except Exception as error:
+                    warn(f"Failed to evaluate disabled condition for '{key}': {error}")
+                    continue
+                if shouldDisable:
+                    disabled.append(key)
+                    break
+        return disabled
 
     def getSettingsSchema(self) -> Dict[str, Any]:
         """Retrieves the schema of all registered settings.
@@ -1146,18 +1192,18 @@ class SettingsCollection:
             settingsMap (PipelineSettingsMap): A dictionary of setting keys to values.
         """
         prexistingKeys = self.getSchema().keys()
-        for field, value in settingsMap.items():
-            if field not in prexistingKeys:
-                self.generateSetting(field, value)
+        for settingKey, value in settingsMap.items():
+            if settingKey not in prexistingKeys:
+                self.generateSetting(settingKey, value)
                 continue
 
-            result = self._settingsApi.setValue(field, value)
+            result = self._settingsApi.setValue(settingKey, value)
             if not result.isValid:
-                setting = self._settingsApi.settings[field]
+                setting = self._settingsApi.settings[settingKey]
                 err(
-                    f"Error loading {MarkupColors.bold(field)}"
+                    f"Error loading {MarkupColors.bold(settingKey)}"
                     + f"\n\t\t{result.errorMessage}"
-                    + f"\n\tSetting {field} as default: {setting.defaultValue}"
+                    + f"\n\tSetting {settingKey} as default: {setting.defaultValue}"
                 )
 
     def sendSettings(self, nt_table: NetworkTable):
@@ -1361,6 +1407,10 @@ class SettingsCollection:
         """
         values = {name: self.getSetting(name) for name in self._fieldNames}
         return f"{self.__class__.__name__}({', '.join(f'{k}={v!r}' for k, v in values.items())})"
+
+    def getDisabledSettings(self) -> List[str]:
+        """Return setting keys currently disabled by their bound conditions."""
+        return self._settingsApi.getDisabledSettings()
 
     def getAPI(self) -> SettingsAPI:
         return self._settingsApi

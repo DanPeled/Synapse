@@ -69,6 +69,7 @@ class MessageTypeProto(betterproto.Enum):
     SET_PIPELINE_RESULT = 25
     ALERT = 26
     IMPORT_CALIBRATION = 27
+    SET_DISABLED_SETTINGS = 28
 
 
 @dataclass(eq=False, repr=False)
@@ -262,6 +263,18 @@ class PipelineProto(betterproto.Message):
 
     cameraid: int = betterproto.uint32_field(5)
 
+    disabled_settings: List[str] = betterproto.string_field(6)
+    """Setting keys currently disabled by other settings for this pipeline instance"""
+
+
+@dataclass(eq=False, repr=False)
+class SetDisabledSettingsMessageProto(betterproto.Message):
+    """Message reporting which settings are currently disabled for a pipeline instance"""
+
+    pipeline_index: int = betterproto.uint32_field(1)
+    cameraid: int = betterproto.uint32_field(2)
+    disabled_settings: List[str] = betterproto.string_field(3)
+
 
 @dataclass(eq=False, repr=False)
 class SetPipelineTypeMessageProto(betterproto.Message):
@@ -389,5 +402,8 @@ class MessageProto(betterproto.Message):
     alert: "AlertProto" = betterproto.message_field(22, group="payload")
     import_calibration: "ImportCalibrationMessageProto" = betterproto.message_field(
         23, group="payload"
+    )
+    set_disabled_settings: "SetDisabledSettingsMessageProto" = (
+        betterproto.message_field(24, group="payload")
     )
     pipeline_type_info: List["PipelineTypeProto"] = betterproto.message_field(20)

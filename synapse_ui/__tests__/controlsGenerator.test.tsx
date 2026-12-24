@@ -25,7 +25,14 @@ const setting = {
 } as unknown as SettingMetaProto;
 
 function pipeline(): PipelineProto {
-  return { index: 0, cameraid: 0, name: "p", type: "t", settingsValues: {} };
+  return {
+    index: 0,
+    cameraid: 0,
+    name: "p",
+    type: "t",
+    settingsValues: {},
+    disabledSettings: [],
+  };
 }
 
 describe("generateControlFromSettingMeta", () => {
@@ -70,5 +77,19 @@ describe("generateControlFromSettingMeta", () => {
     jest.advanceTimersByTime(100);
     expect(setSetting).toHaveBeenCalledTimes(2);
     expect(setSetting.mock.calls[1][0].intValue).toBe(3);
+  });
+
+  it("hides controls disabled by other settings", () => {
+    const selectedPipeline = { ...pipeline(), disabledSettings: ["gain"] };
+    const control = generateControlFromSettingMeta({
+      setting,
+      selectedPipeline,
+      pipelines: new Map([[0, selectedPipeline]]),
+      setPipelines: jest.fn(),
+      setSetting: jest.fn(),
+      locked: false,
+    });
+
+    expect(control).toBeUndefined();
   });
 });

@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 Dan Peled
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+from synapse.core.pipeline import Pipeline, pipelineToProto
+from synapse.core.results_api import PipelineResult
+from synapse.core.settings_api import (
+    BooleanConstraint,
+    NumberConstraint,
+    PipelineSettings,
+    SettingsAPI,
+    settingField,
+)
+from synapse_net.generated.messages.v1 import (
+    MessageProto,
+    MessageTypeProto,
+    PipelineProto,
+    SetDisabledSettingsMessageProto,
+)
+from synapse_net.socketServer import createMessage
+
+
+class DependentSettings(PipelineSettings):
+    setting1 = settingField(NumberConstraint(0, 10), 1)
+    setting2 = settingField(NumberConstraint(0, 10), 2)
+    mySetting = settingField(BooleanConstraint(), True).boundedTo(
+        bounded=[setting1, setting2],
+        check=lambda api: (
+            api.getValue(DependentSettings.setting1)
+            == api.getValue(DependentSettings.setting2)
+        ),
+    )
+    secondDependent = settingField(BooleanConstraint(), True).boundedTo(
+        bounded=["setting2"],
+        check=lambda api: api.getValue("setting2") == 2,
+    )
+
+
+class DependentPipeline(Pipeline[DependentSettings, PipelineResult]):
+    def __init__(self, settings: DependentSettings):
+        super().__init__(settings)
+
+    def processFrame(self, img, timestamp: float):
+        return None
+
+
+def test_bounded_to_disables_when_check_matches_and_recomputes_on_change():
+    settings = DependentSettings()
+
+    # 1 != 2 initially, so only secondDependent is disabled.
+    assert settings.getDisabledSettings() == ["secondDependent"]
+
+    settings.setSetting("setting1", 2)
+    assert settings.getDisabledSettings() == ["mySetting", "secondDependent"]
+
+    settings.setSetting("setting2", 3)
+    assert settings.getDisabledSettings() == []
+
+    settings.setSetting("setting2", 2)
+    assert settings.getDisabledSettings() == ["mySetting", "secondDependent"]
+
+    # Loading from a config map must also produce the correct disabled state.
+    loaded = DependentSettings({"setting1": 2, "setting2": 2})
+    assert loaded.getDisabledSettings() == ["mySetting", "secondDependent"]
+
+    loaded.resetToDefaults()
+    assert loaded.getDisabledSettings() == ["secondDependent"]
+
+
+def test_bounded_to_skips_missing_dependencies_and_survives_check_errors():
+    api = SettingsAPI()
+    target = settingField(BooleanConstraint(), True)
+    target.key = "target"
+    target.boundedTo(
+        bounded=["missing"],
+        check=lambda _: True,
+    )
+    api.addSetting(target)
+    assert api.getDisabledSettings() == []
+
+    target.boundedTo(bounded=["target"], check=lambda _: bool(1 / 0))
+    api.addSetting(target)
+    assert api.getDisabledSettings() == []
+
+
+def test_pipeline_proto_and_disabled_settings_message_carry_disabled_keys():
+    settings = DependentSettings({"setting1": 2, "setting2": 2})
+    pipeline = DependentPipeline(settings)
+
+    proto = pipelineToProto(pipeline, 3, 4)
+    assert isinstance(proto, PipelineProto)
+    assert proto.disabled_settings == ["mySetting", "secondDependent"]
+
+    # Wire round-trip matches the TypeScript codec field numbers.
+    assert PipelineProto().parse(bytes(proto)).disabled_settings == [
+        "mySetting",
+        "secondDependent",
+    ]
+
+    settings.setSetting("setting2", 5)
+    assert pipelineToProto(pipeline, 3, 4).disabled_settings == []
+
+    raw = createMessage(
+        MessageTypeProto.SET_DISABLED_SETTINGS,
+        SetDisabledSettingsMessageProto(
+            pipeline_index=3,
+            cameraid=4,
+            disabled_settings=["mySetting"],
+        ),
+    )
+    message = MessageProto().parse(raw)
+    assert message.type == MessageTypeProto.SET_DISABLED_SETTINGS
+    assert message.set_disabled_settings.pipeline_index == 3
+    assert message.set_disabled_settings.cameraid == 4
+    assert message.set_disabled_settings.disabled_settings == ["mySetting"]

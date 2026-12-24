@@ -31,6 +31,7 @@ import {
   RemovePipelineMessageProto,
   SetPipelineIndexMessageProto,
   SetPipelineNameMessageProto,
+  SetDisabledSettingsMessageProto,
   SetPipelineTypeMessageProto,
   SetPipleineSettingMessageProto,
 } from "./pipeline";
@@ -67,6 +68,7 @@ export enum MessageTypeProto {
   MESSAGE_TYPE_PROTO_SET_PIPELINE_RESULT = 25,
   MESSAGE_TYPE_PROTO_ALERT = 26,
   MESSAGE_TYPE_PROTO_IMPORT_CALIBRATION = 27,
+  MESSAGE_TYPE_PROTO_SET_DISABLED_SETTINGS = 28,
   UNRECOGNIZED = -1,
 }
 
@@ -156,6 +158,9 @@ export function messageTypeProtoFromJSON(object: any): MessageTypeProto {
     case 27:
     case "MESSAGE_TYPE_PROTO_IMPORT_CALIBRATION":
       return MessageTypeProto.MESSAGE_TYPE_PROTO_IMPORT_CALIBRATION;
+    case 28:
+    case "MESSAGE_TYPE_PROTO_SET_DISABLED_SETTINGS":
+      return MessageTypeProto.MESSAGE_TYPE_PROTO_SET_DISABLED_SETTINGS;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -221,6 +226,8 @@ export function messageTypeProtoToJSON(object: MessageTypeProto): string {
       return "MESSAGE_TYPE_PROTO_ALERT";
     case MessageTypeProto.MESSAGE_TYPE_PROTO_IMPORT_CALIBRATION:
       return "MESSAGE_TYPE_PROTO_IMPORT_CALIBRATION";
+    case MessageTypeProto.MESSAGE_TYPE_PROTO_SET_DISABLED_SETTINGS:
+      return "MESSAGE_TYPE_PROTO_SET_DISABLED_SETTINGS";
     case MessageTypeProto.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -272,6 +279,8 @@ export interface MessageProto {
   alert?: AlertProto | undefined;
   /** Request to import an uploaded calibration JSON */
   importCalibration?: ImportCalibrationMessageProto | undefined;
+  /** Disabled setting keys for a pipeline */
+  setDisabledSettings?: SetDisabledSettingsMessageProto | undefined;
   /** List of pipeline types available in the system */
   pipelineTypeInfo: PipelineTypeProto[];
 }
@@ -300,6 +309,7 @@ function createBaseMessageProto(): MessageProto {
     pipelineResult: undefined,
     alert: undefined,
     importCalibration: undefined,
+    setDisabledSettings: undefined,
     pipelineTypeInfo: [],
   };
 }
@@ -427,6 +437,12 @@ export const MessageProto: MessageFns<MessageProto> = {
       ImportCalibrationMessageProto.encode(
         message.importCalibration,
         writer.uint32(186).fork(),
+      ).join();
+    }
+    if (message.setDisabledSettings !== undefined) {
+      SetDisabledSettingsMessageProto.encode(
+        message.setDisabledSettings,
+        writer.uint32(194).fork(),
       ).join();
     }
     for (const v of message.pipelineTypeInfo) {
@@ -668,6 +684,17 @@ export const MessageProto: MessageFns<MessageProto> = {
           );
           continue;
         }
+        case 24: {
+          if (tag !== 194) {
+            break;
+          }
+
+          message.setDisabledSettings = SetDisabledSettingsMessageProto.decode(
+            reader,
+            reader.uint32(),
+          );
+          continue;
+        }
         case 20: {
           if (tag !== 162) {
             break;
@@ -752,6 +779,9 @@ export const MessageProto: MessageFns<MessageProto> = {
         : undefined,
       importCalibration: isSet(object.importCalibration)
         ? ImportCalibrationMessageProto.fromJSON(object.importCalibration)
+        : undefined,
+      setDisabledSettings: isSet(object.setDisabledSettings)
+        ? SetDisabledSettingsMessageProto.fromJSON(object.setDisabledSettings)
         : undefined,
       pipelineTypeInfo: globalThis.Array.isArray(object?.pipelineTypeInfo)
         ? object.pipelineTypeInfo.map((e: any) => PipelineTypeProto.fromJSON(e))
@@ -854,6 +884,11 @@ export const MessageProto: MessageFns<MessageProto> = {
     if (message.importCalibration !== undefined) {
       obj.importCalibration = ImportCalibrationMessageProto.toJSON(
         message.importCalibration,
+      );
+    }
+    if (message.setDisabledSettings !== undefined) {
+      obj.setDisabledSettings = SetDisabledSettingsMessageProto.toJSON(
+        message.setDisabledSettings,
       );
     }
     if (message.pipelineTypeInfo?.length) {
@@ -969,6 +1004,13 @@ export const MessageProto: MessageFns<MessageProto> = {
       object.importCalibration !== undefined &&
       object.importCalibration !== null
         ? ImportCalibrationMessageProto.fromPartial(object.importCalibration)
+        : undefined;
+    message.setDisabledSettings =
+      object.setDisabledSettings !== undefined &&
+      object.setDisabledSettings !== null
+        ? SetDisabledSettingsMessageProto.fromPartial(
+            object.setDisabledSettings,
+          )
         : undefined;
     message.pipelineTypeInfo =
       object.pipelineTypeInfo?.map((e) => PipelineTypeProto.fromPartial(e)) ||
