@@ -18,11 +18,7 @@ REGISTRY = IMAGER_DIR / "platforms.ini"
 
 
 def shellScripts() -> list[Path]:
-    scripts = sorted(IMAGER_DIR.rglob("*.sh"))
-    exportImage = IMAGER_DIR / "raspberrypi/stage-synapse/EXPORT_IMAGE"
-    if exportImage.exists():
-        scripts.append(exportImage)
-    return scripts
+    return sorted(IMAGER_DIR.rglob("*.sh"))
 
 
 def runPlatforms(*args: str) -> subprocess.CompletedProcess[str]:
@@ -71,7 +67,6 @@ def testShellScriptsParse(script: Path) -> None:
         IMAGER_DIR / "build.sh",
         IMAGER_DIR / "common/provision.sh",
         IMAGER_DIR / "raspberrypi/build.sh",
-        IMAGER_DIR / "raspberrypi/setup.sh",
         IMAGER_DIR / "armbian/build.sh",
         IMAGER_DIR / "overlay/build.sh",
     ],
@@ -133,11 +128,37 @@ def testProvisionScriptInstallsRuntimeAndService() -> None:
     assert "3, 11" in text
 
 
-def testArmbianBuildForwardsKernelFlagsToCompileSh() -> None:
+def testArmbianBuildUsesPrebuiltImageInsteadOfSourceCompile() -> None:
     text = (IMAGER_DIR / "armbian/build.sh").read_text()
 
-    assert 'compile_args+=("KERNEL_EXTRA_CFLAGS=${KERNEL_EXTRA_CFLAGS}")' in text
-    assert './compile.sh build "${compile_args[@]}"' in text
+    assert "dl.armbian.com" in text
+    assert "BASE_IMAGE_BOARD" in text
+    assert "SYNAPSE_PYTHON" in text
+    assert "uv python install 3.11" in text
+    assert "provision.sh" in text
+    assert "compile.sh" not in text
+
+
+def testImageBuildersCacheCompressedBaseImages() -> None:
+    builders = (
+        IMAGER_DIR / "armbian/build.sh",
+        IMAGER_DIR / "raspberrypi/build.sh",
+    )
+    for builder in builders:
+        text = builder.read_text()
+        assert "BASE_CACHE_DIR" in text
+        assert 'BASE_PATH="${BASE_CACHE_DIR}/${BASE_NAME}"' in text
+
+
+def testImageBuildersSetChrootDns() -> None:
+    builders = (
+        IMAGER_DIR / "armbian/build.sh",
+        IMAGER_DIR / "raspberrypi/build.sh",
+    )
+    for builder in builders:
+        text = builder.read_text()
+        assert 'rm -f "${MOUNT_DIR}/etc/resolv.conf"' in text
+        assert "nameserver 1.1.1.1" in text
 
 
 def testBuildersStageWheelWithReleaseFilename() -> None:
@@ -154,18 +175,6 @@ def testBuildersStageWheelWithReleaseFilename() -> None:
         assert '$(basename "${WHEEL}")' in text
 
 
-def testProvisionCallersUseSharedWheelDiscovery() -> None:
-    callers = (
-        IMAGER_DIR / "armbian/customize-image.sh",
-        IMAGER_DIR / "overlay/firstboot.sh",
-        IMAGER_DIR / "raspberrypi/stage-synapse/00-synapse/01-run.sh",
-    )
-    for caller in callers:
-        text = codeLines(caller)
-        assert "synapsefrc.whl" not in text, f"{caller} references an invalid wheel name"
-        assert "provision.sh" in text
-
-
 def testProvisionScriptRejectsInvalidWheelFilenames() -> None:
     text = (IMAGER_DIR / "common/provision.sh").read_text()
 
@@ -174,13 +183,11 @@ def testProvisionScriptRejectsInvalidWheelFilenames() -> None:
     assert "wheel_parts" in text
 
 
-def testRaspberryPiStageUsesSharedProvisioner() -> None:
-    text = (
-        IMAGER_DIR / "raspberrypi/stage-synapse/00-synapse/01-run.sh"
-    ).read_text()
+def testRaspberryPiBuildUsesSharedProvisioner() -> None:
+    text = (IMAGER_DIR / "raspberrypi/build.sh").read_text()
 
     assert "provision.sh" in text
-    assert "files/synapsefrc-*.whl" in text
+    assert '$(basename "${WHEEL}")' in text
     assert "--cleanup" in text
     assert "--user" in text
 
@@ -212,8 +219,22 @@ def testPlatformMatrixIncludesEveryRegistryTarget() -> None:
         assert entry["runner"]
         assert entry["timeout"] > 0
         assert isinstance(entry["free_disk"], bool)
+        assert isinstance(entry["qemu"], bool)
         assert entry["artifact"]
         assert isinstance(entry["setup"], str)
+
+
+def testPrebuiltImageTargetsUseNativeArmRunners() -> None:
+    result = runPlatforms("matrix")
+
+    assert result.returncode == 0, result.stderr
+    matrix = json.loads(result.stdout)
+    prebuilt = [e for e in matrix if e["platform"] != "overlay"]
+    assert prebuilt
+    for entry in prebuilt:
+        assert entry["runner"] == "ubuntu-24.04-arm"
+        assert entry["qemu"] is False
+        assert entry["setup"] == ""
 
 
 def testPlatformMatrixFiltersByPlatform() -> None:
@@ -250,8 +271,8 @@ def testPlatformBuildDryRunUsesRegistryDefaults() -> None:
     assert plan["builder"] == "armbian/build.sh"
     assert plan["command"] == ["bash", "armbian/build.sh"]
     assert plan["env"]["BOARD"] == "orangepi5"
-    assert plan["env"]["PREFER_DOCKER"] == "yes"
-    assert plan["env"]["KERNEL_EXTRA_CFLAGS"] == "-Wno-incompatible-pointer-types"
+    assert plan["env"]["RELEASE"] == "trixie"
+    assert plan["env"]["BRANCH"] == "current"
     assert plan["env"]["SYNAPSE_PLATFORM"] == "armbian"
     assert plan["env"]["SYNAPSE_TARGET"] == "orangepi5"
 
@@ -329,4 +350,6 @@ def testReleaseWorkflowRegistersQemuForCrossArchBuilds() -> None:
     ]
 
     assert len(qemuSteps) == 1
-    assert qemuSteps[0]["if"] == "matrix.platform != 'overlay'"
+    # Image targets use native ARM runners and prebuilt bases; the QEMU step
+    # remains available for any future x86 cross-arch target that opts in.
+    assert qemuSteps[0]["if"] == "matrix.qemu"

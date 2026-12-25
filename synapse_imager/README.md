@@ -79,6 +79,12 @@ To disable installation of the gadget service, pass `--no-usb-gadget` to
 
 ## Platform registry
 
+Armbian and Raspberry Pi OS images customize official prebuilt base images on
+native GitHub ARM runners (`ubuntu-24.04-arm`). This avoids both slow x86/QEMU
+emulation and full OS source builds, so a full image set typically completes in
+about 20-30 minutes instead of roughly two hours. Compressed base images are
+cached between workflow runs. Overlay targets build on `ubuntu-latest`.
+
 `synapse_imager/platforms.ini` is the single place to add a board. Each
 `[target.<id>]` section becomes one entry in the release workflow matrix, so
 adding a board does not require editing the workflow.
@@ -96,8 +102,8 @@ make build
 bash synapse_imager/build.sh orangepi5
 ```
 
-The registry supplies defaults such as `BOARD`, `RELEASE`, and
-`PREFER_DOCKER`. Shell environment variables win, so local overrides still
+The registry supplies defaults such as `BOARD`, `RELEASE`, `BRANCH`, and
+`BASE_IMAGE_BOARD`. Shell environment variables win, so local overrides still
 work:
 
 ```bash
@@ -126,15 +132,15 @@ name = Orange Pi 5 Ultra
 env.BOARD = orangepi5-ultra
 ```
 
-The board name must exist in Armbian's `config/boards/` directory. The builder
-validates it before starting a long build. The workflow picks up the new target
-on the next run. The same pattern covers Orange Pi, Radxa, Khadas, and Banana Pi
-boards.
+The board name must have a prebuilt image in Armbian's download archive. If
+Armbian publishes that board under a different directory (for example, Orange
+Pi 5 Max uses the Orange Pi 5 Ultra image), set `env.BASE_IMAGE_BOARD`. The
+workflow picks up the new target on the next run. The same pattern covers Orange
+Pi, Radxa, Khadas, and Banana Pi boards.
 
 Raspberry Pi OS builds one image for every supported Pi model, so a new
 Raspberry Pi usually needs no registry change. If a board needs a different OS
-release or pi-gen ref, add a target with `env.RELEASE`, `env.PI_GEN_REF`, and a
-distinct `artifact` name.
+release, add a target with `env.RELEASE` and a distinct `artifact` name.
 
 ### Adding a platform
 
@@ -165,13 +171,14 @@ Platform keys:
 | `builder` | Build script relative to `synapse_imager/` (required) |
 | `setup` | Optional host setup script relative to `synapse_imager/` |
 | `runner` | GitHub Actions runner label (default `ubuntu-24.04`) |
+| `qemu` | Register QEMU binfmt handlers before build (default `true`; set `false` for native ARM runners) |
 | `timeout` | Job timeout in minutes (default `360`) |
 | `free_disk` | Free runner disk space first (default `true`) |
 | `artifact` | Artifact name (default `synapse-<target>`) |
 | `env.<NAME>` | Environment default for every target on the platform |
 
 Target keys are `platform`, `name`, `env.<NAME>`, and optional `runner`,
-`timeout`, `free_disk`, and `artifact` overrides.
+`timeout`, `free_disk`, `qemu`, and `artifact` overrides.
 
 The registry is validated by `platforms.py validate`. It rejects unknown keys,
 duplicate sections, missing builders, targets without a platform, and duplicate
@@ -181,8 +188,8 @@ artifact names.
 
 | Artifact | Boards | Notes |
 | --- | --- | --- |
-| `synapse-raspberrypi-<version>-raspios-bookworm-arm64.img.xz` | Raspberry Pi 3/4/5, Zero 2 W (64-bit) | Built with [pi-gen](https://github.com/RPi-Distro/pi-gen) |
-| `synapse-<board>-<version>-armbian-bookworm.img.xz` | Orange Pi 5 / 5 Plus / 5 Max, Radxa Rock 5B, and other Armbian boards | Built with [Armbian](https://github.com/armbian/build) |
+| `synapse-raspberrypi-<version>-raspios-bookworm-arm64.img.xz` | Raspberry Pi 3/4/5, Zero 2 W (64-bit) | Official Raspberry Pi OS Lite base + Synapse provisioner |
+| `synapse-<board>-<version>-armbian-trixie.img.xz` | Orange Pi 5 / 5 Plus / 5 Max, Radxa Rock 5B, and other Armbian boards | Official prebuilt Armbian image + Synapse provisioner |
 | `synapse-jetson-overlay-<version>.tar.gz` | Jetson (JetPack/L4T) | Rootfs overlay; see [Linux overlay](#linux-overlay-jetson-and-x86_64) |
 | `synapse-x86_64-overlay-<version>.tar.gz` | Beelink / Intel NUC and other x86_64 mini PCs | Rootfs overlay; see [Linux overlay](#linux-overlay-jetson-and-x86_64) |
 
@@ -219,15 +226,15 @@ SYNAPSE_WHEEL=dist/synapsefrc-*.whl \
   bash synapse_imager/build.sh raspberrypi
 ```
 
-The builder uses pi-gen's Docker path by default. Set `USE_DOCKER=0` to run
-pi-gen directly on an arm64 host. On a fresh host, run
-`bash synapse_imager/raspberrypi/setup.sh` to install `qemu-user-static` and
-`binfmt-support`.
+The builder downloads the latest official Raspberry Pi OS Lite image for the
+selected release, grows the root filesystem, provisions Synapse inside a chroot,
+and repacks the result. On an x86 host it copies `qemu-aarch64-static` into the
+chroot; on an ARM host no emulation is needed.
 
 Useful overrides:
 
 ```bash
-PI_GEN_REF=2026-10-06-raspios-bookworm-arm64
+BASE_IMAGE_URL=https://downloads.raspberrypi.com/.../image.img.xz
 RELEASE=bookworm
 FIRST_USER_NAME=pi
 FIRST_USER_PASS=synapse
@@ -249,26 +256,26 @@ Orange Pi and Radxa boards:
 bash synapse_imager/build.sh radxa-rock-5b
 ```
 
-The wrapper clones the pinned Armbian release into `.image-build/armbian`,
-installs the overlay in `userpatches/overlay`, and adds a
-`userpatches/customize-image.sh` hook. The hook creates the runtime user,
-enables password authentication for SSH, and runs the shared provisioner.
+The builder downloads an official prebuilt Armbian image for the target board,
+grows the root filesystem, creates the runtime user, and runs the shared
+provisioner in a chroot. Boards without their own archive directory can select a
+compatible base with `BASE_IMAGE_BOARD` (Orange Pi 5 Max uses Orange Pi 5 Ultra).
 
 Useful overrides:
 
 ```bash
 BOARD=orangepi5-plus
+BASE_IMAGE_BOARD=orangepi5-plus
 BRANCH=current
-RELEASE=bookworm
-ARMBIAN_REF=v26.5.1
+RELEASE=trixie
+BASE_IMAGE_URL=https://dl.armbian.com/.../image.img.xz
 TARGET_USER=synapse
 TARGET_PASSWORD=synapse
-PREFER_DOCKER=yes
 IMAGE_NAME=synapse-orangepi5-plus-custom
 ```
 
-Armbian builds are resource intensive (roughly 50 GB of disk and a long build
-time). Run them on a machine with Docker and plenty of free space.
+A build needs about 8 GB of free disk for the uncompressed image and chroot.
+Compressed bases are cached in `.image-build/base-images` by CI.
 
 ### Linux overlay (Jetson and x86_64)
 
