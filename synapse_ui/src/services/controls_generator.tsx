@@ -103,19 +103,15 @@ function GeneratedSettingControl({
 export function isSettingDisabled(
   settingName: string,
   selectedPipeline?: PipelineProto,
-  locked?: boolean,
 ): boolean {
-  return (
-    Boolean(locked) ||
-    Boolean(selectedPipeline?.disabledSettings?.includes(settingName))
-  );
+  return Boolean(selectedPipeline?.disabledSettings?.includes(settingName));
 }
 
 export function generateControlFromSettingMeta({
   setting,
   ...props
 }: GeneratedSettingControlProps) {
-  if (isSettingDisabled(setting.name, props.selectedPipeline, props.locked)) {
+  if (isSettingDisabled(setting.name, props.selectedPipeline)) {
     return undefined;
   }
   return (

@@ -88,6 +88,7 @@ export function PipelineConfigControl({
         locked,
         pipelines,
       });
+      if (!control) return;
 
       if (!newControls.has(setting.category)) {
         newControls.set(setting.category, []);
@@ -105,6 +106,7 @@ export function PipelineConfigControl({
         locked: locked,
         pipelines: pipelines,
       });
+      if (!control) return;
       if (!newControls.has(setting.category)) {
         newControls.set(setting.category, []);
       }

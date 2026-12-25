@@ -213,6 +213,7 @@ export function CalibrationDialog({
         locked: false,
         pipelines: pipelines.get(camera!.index) ?? new Map(),
       });
+      if (!control) return;
 
       if (setting.category === "Camera Properties") {
         cameraItems.push(control);
@@ -230,6 +231,7 @@ export function CalibrationDialog({
         locked: false,
         pipelines: pipelines.get(camera!.index) ?? new Map(),
       });
+      if (!control) return;
       cameraItems.push(control);
     });
 
