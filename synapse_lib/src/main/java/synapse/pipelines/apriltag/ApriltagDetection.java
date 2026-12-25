@@ -93,9 +93,7 @@ public class ApriltagDetection {
     return new Transform3d(
         new Translation3d(estimate[0], estimate[1], estimate[2]),
         new Rotation3d(
-            Math.toRadians(estimate[3]),
-            Math.toRadians(estimate[4]),
-            Math.toRadians(estimate[5])));
+            Math.toRadians(estimate[3]), Math.toRadians(estimate[4]), Math.toRadians(estimate[5])));
   }
 
   @Override
