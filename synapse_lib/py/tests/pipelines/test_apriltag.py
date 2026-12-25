@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import math
 import unittest
 
 from synapselib.pipelines.apriltag import ApriltagDetection, ApriltagResult
@@ -56,6 +57,38 @@ class TestApriltagClasses(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             _ = result.cameraEstimate_fieldSpace3d
+
+    def test_camera_to_target_helpers(self):
+        detection = ApriltagDetection(
+            1,
+            0,
+            [0, 0],
+            cameraPose_tagSpace=[0.5, 0.25, 1.0, 0.0, 0.0, 90.0],
+            alternate_cameraPose_tagSpace=[-0.5, -0.25, 1.0, 0.0, 0.0, -90.0],
+            ambiguity=0.8,
+            tag_error=0.02,
+        )
+
+        accepted = detection.cameraPose_tagSpace3d
+        alternate = detection.alternateCameraPose_tagSpace3d
+        assert accepted is not None
+        assert alternate is not None
+        self.assertAlmostEqual(accepted.translation().X(), 0.5)
+        self.assertAlmostEqual(accepted.translation().Z(), 1.0)
+        self.assertAlmostEqual(accepted.rotation().Z(), math.pi / 2)
+        self.assertAlmostEqual(alternate.translation().X(), -0.5)
+        self.assertAlmostEqual(alternate.rotation().Z(), -math.pi / 2)
+        self.assertEqual(detection.ambiguity, 0.8)
+        self.assertEqual(detection.tag_error, 0.02)
+
+    def test_camera_to_target_helpers_without_estimates(self):
+        detection = ApriltagDetection(1, 0, [0, 0])
+        self.assertIsNone(detection.cameraPose_tagSpace3d)
+        self.assertIsNone(detection.alternateCameraPose_tagSpace3d)
+
+        malformed = ApriltagDetection(1, 0, [0, 0], cameraPose_tagSpace=[0, 0, 0])
+        with self.assertRaises(ValueError):
+            _ = malformed.cameraPose_tagSpace3d
 
 
 if __name__ == "__main__":
