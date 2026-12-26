@@ -12,14 +12,14 @@ selected in the Synapse UI.
 ## Conditional settings example
 
 `pipelines/bounded_settings_pipeline.py` demonstrates
-`Setting.boundedTo(bounded=[...], check=...)`:
+`Setting.disabledIf(bounded=[...], check=...)`:
 
 ```python
 sweep_speed = settingField(
     NumberConstraint(10, 200, 5),
     default=60,
     category="Bounded Settings",
-).boundedTo(
+).disabledIf(
     bounded=[mode],
     check=lambda api: int(api.getValue(mode)) != SWEEP,
 )
@@ -34,7 +34,7 @@ fast_sweep_warning = settingField(
     BooleanConstraint(),
     default=True,
     category="Bounded Settings",
-).boundedTo(
+).disabledIf(
     bounded=[mode, sweep_speed],
     check=lambda api: (
         int(api.getValue(mode)) != SWEEP

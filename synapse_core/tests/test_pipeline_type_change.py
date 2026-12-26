@@ -34,7 +34,7 @@ class OldSettings(PipelineSettings):
 
 class NewSettings(PipelineSettings):
     mode = settingField(NumberConstraint(0, 1), 0)
-    dependent = settingField(BooleanConstraint(), True).boundedTo(
+    dependent = settingField(BooleanConstraint(), True).disabledIf(
         bounded=[mode],
         check=lambda api: int(api.getValue("mode")) == 0,
     )

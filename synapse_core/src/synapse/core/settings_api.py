@@ -917,7 +917,7 @@ class Setting(Generic[TConstraintType, TSettingValueType]):
         Tuple[Tuple[Union["Setting", str], ...], Callable[["SettingsAPI"], bool]], ...
     ] = field(default_factory=tuple, repr=False, compare=False)
 
-    def boundedTo(
+    def disabledIf(
         self,
         bounded: Iterable[Union["Setting", str]],
         check: Callable[["SettingsAPI"], bool],
@@ -1042,7 +1042,7 @@ class SettingsAPI:
     def getDisabledSettings(self) -> List[str]:
         """Return setting keys whose bound conditions currently evaluate True.
 
-        Conditions are declared with ``Setting.boundedTo(bounded=[...], check=...)``
+        Conditions are declared with ``Setting.disabledIf(bounded=[...], check=...)``
         and resolved against the current values on every call.
         """
         disabled: List[str] = []

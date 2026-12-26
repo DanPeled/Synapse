@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Example pipeline demonstrating conditional settings with ``boundedTo``.
+"""Example pipeline demonstrating conditional settings with ``disabledIf``.
 
-``Setting.boundedTo(bounded=[...], check=...)`` declares which settings control
+``Setting.disabledIf(bounded=[...], check=...)`` declares which settings control
 the availability of another setting. ``bounded`` lists the controlling settings
 (as ``Setting`` objects or string keys), and ``check`` receives the current
 ``SettingsAPI`` and returns ``True`` when this setting should be disabled. The
@@ -61,7 +61,7 @@ class BoundedSettingsExampleSettings(PipelineSettings):
         default=60,
         description="Horizontal sweep speed in pixels per second",
         category="Bounded Settings",
-    ).boundedTo(
+    ).disabledIf(
         bounded=[mode],
         check=lambda api: int(api.getValue("mode")) != SWEEP,
     )
@@ -70,7 +70,7 @@ class BoundedSettingsExampleSettings(PipelineSettings):
         default=True,
         description="Draw a warning when sweeping faster than 100 px/s",
         category="Bounded Settings",
-    ).boundedTo(
+    ).disabledIf(
         bounded=[mode, sweep_speed],
         check=lambda api: (
             int(api.getValue("mode")) != SWEEP
@@ -82,7 +82,7 @@ class BoundedSettingsExampleSettings(PipelineSettings):
         default=False,
         description="Draw a crosshair at the center of the frame",
         category="Bounded Settings",
-    ).boundedTo(
+    ).disabledIf(
         bounded=[mode],
         check=lambda api: int(api.getValue("mode")) == SWEEP,
     )

@@ -26,14 +26,14 @@ from synapse_net.socketServer import createMessage
 class DependentSettings(PipelineSettings):
     setting1 = settingField(NumberConstraint(0, 10), 1)
     setting2 = settingField(NumberConstraint(0, 10), 2)
-    mySetting = settingField(BooleanConstraint(), True).boundedTo(
+    mySetting = settingField(BooleanConstraint(), True).disabledIf(
         bounded=[setting1, setting2],
         check=lambda api: (
             api.getValue(DependentSettings.setting1)
             == api.getValue(DependentSettings.setting2)
         ),
     )
-    secondDependent = settingField(BooleanConstraint(), True).boundedTo(
+    secondDependent = settingField(BooleanConstraint(), True).disabledIf(
         bounded=["setting2"],
         check=lambda api: api.getValue("setting2") == 2,
     )
@@ -47,7 +47,7 @@ class DependentPipeline(Pipeline[DependentSettings, PipelineResult]):
         return None
 
 
-def test_bounded_to_disables_when_check_matches_and_recomputes_on_change():
+def test_disabled_if_disables_when_check_matches_and_recomputes_on_change():
     settings = DependentSettings()
 
     # 1 != 2 initially, so only secondDependent is disabled.
@@ -70,18 +70,18 @@ def test_bounded_to_disables_when_check_matches_and_recomputes_on_change():
     assert loaded.getDisabledSettings() == ["secondDependent"]
 
 
-def test_bounded_to_skips_missing_dependencies_and_survives_check_errors():
+def test_disabled_if_skips_missing_dependencies_and_survives_check_errors():
     api = SettingsAPI()
     target = settingField(BooleanConstraint(), True)
     target.key = "target"
-    target.boundedTo(
+    target.disabledIf(
         bounded=["missing"],
         check=lambda _: True,
     )
     api.addSetting(target)
     assert api.getDisabledSettings() == []
 
-    target.boundedTo(bounded=["target"], check=lambda _: bool(1 / 0))
+    target.disabledIf(bounded=["target"], check=lambda _: bool(1 / 0))
     api.addSetting(target)
     assert api.getDisabledSettings() == []
 
