@@ -2,6 +2,9 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import importlib.util
+from pathlib import Path
+
 from synapse.core.pipeline import Pipeline, pipelineToProto
 from synapse.core.results_api import PipelineResult
 from synapse.core.settings_api import (
@@ -113,3 +116,28 @@ def test_pipeline_proto_and_disabled_settings_message_carry_disabled_keys():
     assert message.set_disabled_settings.pipeline_index == 3
     assert message.set_disabled_settings.cameraid == 4
     assert message.set_disabled_settings.disabled_settings == ["mySetting"]
+
+
+def test_bounded_settings_example_pipeline():
+    example = (
+        Path(__file__).resolve().parents[2]
+        / "examples/synapseproject/pipelines/bounded_settings_pipeline.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "bounded_settings_pipeline_example", example
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    settings = module.BoundedSettingsExampleSettings()
+    assert settings.getDisabledSettings() == ["sweep_speed", "fast_sweep_warning"]
+
+    settings.setSetting("mode", 1)  # SWEEP
+    assert settings.getDisabledSettings() == [
+        "fast_sweep_warning",
+        "draw_center_crosshair",
+    ]
+
+    settings.setSetting("sweep_speed", 120)
+    assert settings.getDisabledSettings() == ["draw_center_crosshair"]
