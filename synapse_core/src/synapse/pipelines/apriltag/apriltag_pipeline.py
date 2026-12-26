@@ -320,7 +320,7 @@ class ApriltagPipelineSettings(PipelineSettings):
         default=False,
         description="If True, the detected pose will be constrained to the ground plane.",
         category="<Activity/> Results",
-    ).boundedTo(
+    ).disabledIf(
         bounded=["publish_camera_field_pose"],
         check=lambda api: not api.getValue("publish_camera_field_pose"),
     )
