@@ -335,10 +335,12 @@ class ApriltagPipelineSettings(PipelineSettings):
             "Requires the coprocessor all-tag-estimates strategy."
         ),
         category="<Activity/> Results",
-    ).boundedTo(
+    ).disabledIf(
         bounded=["pose_estimation_strategy"],
-        check=lambda api: int(api.getValue("pose_estimation_strategy"))
-        != ApriltagPoseStrategy.kCoprocessorAllTagEstimates.value,
+        check=lambda api: (
+            int(api.getValue("pose_estimation_strategy"))
+            != ApriltagPoseStrategy.kCoprocessorAllTagEstimates.value
+        ),
     )
     verbosity = settingField(
         EnumeratedConstraint.fromEnum(ApriltagVerbosity),
