@@ -8,6 +8,7 @@ import types
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from threading import Thread
+from urllib import request as urllib_request
 
 import requests
 from synapse_net.ui_handle import (
@@ -22,6 +23,51 @@ def test_ui_server_is_threaded_with_daemon_threads():
     assert ReusableThreadingHTTPServer.allow_reuse_address is True
     assert ReusableThreadingHTTPServer.daemon_threads is True
     assert ReusableThreadingHTTPServer.block_on_close is False
+
+
+def test_ui_server_sends_no_cache_header(monkeypatch, tmp_path):
+    captured = {}
+    ready = threading.Event()
+
+    class CapturingServer(ReusableThreadingHTTPServer):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            captured["server"] = self
+            ready.set()
+
+    threads: list[Thread] = []
+
+    class CapturingThread(Thread):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            threads.append(self)
+
+    monkeypatch.setattr(
+        "synapse_net.ui_handle.ReusableThreadingHTTPServer", CapturingServer
+    )
+    monkeypatch.setattr("synapse_net.ui_handle.Thread", CapturingThread)
+    monkeypatch.setattr(
+        "importlib.util.find_spec",
+        lambda name: types.SimpleNamespace(origin=str(tmp_path / "__init__.py")),
+    )
+    monkeypatch.setattr("synapse_net.ui_handle.getIP", lambda: "127.0.0.1")
+    monkeypatch.setattr("synapse_net.ui_handle.info", lambda *_: None)
+
+    (tmp_path / "dashboard.html").write_text("<html>ok</html>")
+    UIHandle.startUI(0)
+
+    assert ready.wait(2)
+    server = captured["server"]
+    try:
+        with urllib_request.urlopen(
+            f"http://127.0.0.1:{server.server_address[1]}/dashboard"
+        ) as response:
+            assert response.status == 200
+            assert response.headers["Cache-Control"] == "no-cache"
+    finally:
+        server.shutdown()
+        for thread in threads:
+            thread.join(timeout=2)
 
 
 def test_startUI_logs_error_when_module_missing(monkeypatch):
