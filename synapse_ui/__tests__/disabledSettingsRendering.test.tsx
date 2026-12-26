@@ -147,4 +147,59 @@ describe("disabled settings rendering end-to-end", () => {
 
     expect(screen.getByText("Sweep Speed")).toBeTruthy();
   });
+
+  it("replaces controls when a pipeline changes type via ADD_PIPELINE", async () => {
+    const oldType = {
+      type: "ApriltagPipeline",
+      settings: [
+        {
+          name: "old_flag",
+          category: "Old Settings",
+          constraint: { type: 5, constraint: { boolean: {} } }, // BOOLEAN
+        },
+      ],
+    } as unknown as PipelineTypeProto;
+
+    render(<TestApp />);
+    act(() => onOpen());
+
+    sendMessage(
+      MessageProto.create({
+        type: MessageTypeProto.MESSAGE_TYPE_PROTO_SEND_PIPELINE_TYPES,
+        pipelineTypeInfo: [oldType, pipelineType],
+      }),
+    );
+    sendMessage(
+      MessageProto.create({
+        type: MessageTypeProto.MESSAGE_TYPE_PROTO_ADD_PIPELINE,
+        pipelineInfo: {
+          index: 0,
+          cameraid: 0,
+          name: "p",
+          type: "ApriltagPipeline",
+          settingsValues: {},
+          disabledSettings: [],
+        } as unknown as PipelineProto,
+      }),
+    );
+
+    await userEvent.click(screen.getByText("Old Settings"));
+    expect(screen.getByText("Old Flag")).toBeTruthy();
+    expect(screen.queryByText("Mode")).toBeNull();
+
+    sendMessage(
+      MessageProto.create({
+        type: MessageTypeProto.MESSAGE_TYPE_PROTO_ADD_PIPELINE,
+        pipelineInfo: pipeline,
+      }),
+    );
+
+    expect(latest.pipelines?.get(0)?.get(0)?.type).toBe(
+      "BoundedSettingsExamplePipeline",
+    );
+    await userEvent.click(screen.getByText("Bounded Settings"));
+    expect(screen.queryByText("Old Flag")).toBeNull();
+    expect(screen.getByText("Mode")).toBeTruthy();
+    expect(screen.queryByText("Sweep Speed")).toBeNull();
+  });
 });

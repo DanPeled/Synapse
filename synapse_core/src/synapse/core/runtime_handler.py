@@ -68,6 +68,7 @@ def sendWebUIIP():
 
 
 SettingChangedCallback: TypeAlias = Callback[[str, Any, CameraID]]
+PipelineSettingChangedCallback: TypeAlias = Callback[[str, Any, CameraID, PipelineID]]
 DEFAULT_PIPELINE_FOR_NEW_CAMERA: Final[PipelineID] = 0
 METRICS_INTERVAL_SECONDS: Final[float] = 1.0
 # FPS is reported at most once per second by sendLatency; use the same span
@@ -238,7 +239,7 @@ class RuntimeManager:
             prefixLength=24,
         )
 
-        self.onSettingChanged: SettingChangedCallback = Callback()
+        self.onSettingChanged: PipelineSettingChangedCallback = Callback()
         self.onSettingChangedFromNT: SettingChangedCallback = Callback()
         self.onPipelineChangedFromNT: Callback[PipelineID, CameraID] = Callback()
         self.onPipelineChanged: Callback[PipelineID, CameraID] = Callback()
@@ -551,18 +552,25 @@ class RuntimeManager:
         for key in CameraSettings().getAPI().settings.keys():
             addlistener(key)
 
-    def updateSetting(self, prop: str, cameraIndex: CameraID, value: Any) -> None:
-        pipeline = self.pipelineHandler.getPipeline(
-            self.pipelineBindings[cameraIndex], cameraIndex
+    def updateSetting(
+        self,
+        prop: str,
+        cameraIndex: CameraID,
+        value: Any,
+        pipelineIndex: Optional[PipelineID] = None,
+    ) -> None:
+        targetIndex = (
+            self.pipelineBindings[cameraIndex]
+            if pipelineIndex is None
+            else pipelineIndex
         )
+        pipeline = self.pipelineHandler.getPipeline(targetIndex, cameraIndex)
         assert pipeline is not None
 
         camera = self.cameraHandler.getCameraHandle(cameraIndex)
         camSettings = pipeline.getCameraSettings().getAPI().settings.keys()
 
-        settings = self.pipelineHandler.getPipelineSettings(
-            self.pipelineBindings[cameraIndex], cameraIndex
-        )
+        settings = self.pipelineHandler.getPipelineSettings(targetIndex, cameraIndex)
         setting = settings.getAPI().getSetting(prop)
 
         if prop in camSettings:
@@ -578,9 +586,13 @@ class RuntimeManager:
             )
             return
 
-        self.onSettingChanged.call(prop, value, cameraIndex)
+        self.onSettingChanged.call(prop, value, cameraIndex, targetIndex)
 
-        if not self.__sendSettingsInNT:
+        # NetworkTables exposes settings for the camera's active pipeline only.
+        if (
+            not self.__sendSettingsInNT
+            or targetIndex != self.pipelineBindings[cameraIndex]
+        ):
             return
 
         assert camera is not None
