@@ -29,6 +29,16 @@ message PipelineProto {
   map<string, settings.v1.SettingValueProto> settings_values = 4;
 
   uint32 cameraid = 5;
+
+  // Setting keys currently disabled by other settings for this pipeline instance
+  repeated string disabled_settings = 6;
+}
+
+// Message reporting which settings are currently disabled for a pipeline instance
+message SetDisabledSettingsMessageProto {
+  uint32 pipeline_index = 1;
+  uint32 cameraid = 2;
+  repeated string disabled_settings = 3;
 }
 
 // Message to request changing the type of a specific pipeline instance

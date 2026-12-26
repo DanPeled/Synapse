@@ -10,7 +10,7 @@ import threading
 import traceback
 from multiprocessing import Process
 from pathlib import Path
-from typing import Any, Final, List, Optional, Tuple, TypeAlias, cast
+from typing import Any, Dict, Final, List, Optional, Tuple, TypeAlias, cast
 
 import psutil
 from synapse.__version__ import SYNAPSE_VERSION
@@ -31,9 +31,11 @@ from synapse_net.generated.messages.v1 import (
     SetCameraRecordingStatusMessageProto,
     SetConnectionInfoProto,
     SetDefaultPipelineMessageProto,
+    SetDisabledSettingsMessageProto,
     SetNetworkSettingsProto,
     SetPipelineIndexMessageProto,
     SetPipelineNameMessageProto,
+    SetPipelineTypeMessageProto,
     SetPipleineSettingMessageProto,
 )
 from synapse_net.manager_discover import UDPDeviceResponder
@@ -719,6 +721,53 @@ class Synapse:
         self.runtimeHandler.cameraHandler.onCameraStreamChanged.add(
             onCameraStreamChanged
         )
+        self._lastDisabledSettings: Dict[
+            Tuple[CameraID, PipelineID, int], List[str]
+        ] = {}
+
+        def onSettingChanged(
+            prop: str,
+            value: Any,
+            cameraIndex: CameraID,
+            pipelineIndex: Optional[PipelineID] = None,
+        ) -> None:
+            targetIndex = (
+                self.runtimeHandler.pipelineBindings.get(cameraIndex)
+                if pipelineIndex is None
+                else pipelineIndex
+            )
+            if targetIndex is None:
+                return
+            pipeline = self.runtimeHandler.pipelineHandler.getPipeline(
+                targetIndex, cameraIndex
+            )
+            if pipeline is None:
+                return
+
+            disabled = set(pipeline.settings.getAPI().getDisabledSettings())
+            cameraSettings = pipeline.getCameraSettings()
+            if cameraSettings:
+                disabled.update(cameraSettings.getAPI().getDisabledSettings())
+            disabledList = sorted(disabled)
+
+            # Include the pipeline instance so switching pipeline types or
+            # recreating a pipeline cannot leave a stale cached state.
+            key = (cameraIndex, targetIndex, id(pipeline))
+            if self._lastDisabledSettings.get(key) == disabledList:
+                return
+            self._lastDisabledSettings[key] = disabledList
+            self.websocket.sendToAllSync(
+                createMessage(
+                    MessageTypeProto.SET_DISABLED_SETTINGS,
+                    SetDisabledSettingsMessageProto(
+                        pipeline_index=targetIndex,
+                        cameraid=cameraIndex,
+                        disabled_settings=disabledList,
+                    ),
+                )
+            )
+
+        self.runtimeHandler.onSettingChanged.add(onSettingChanged)
         self.runtimeHandler.onSettingChangedFromNT.add(onSettingChangedInNt)
         self.runtimeHandler.onPipelineChanged.add(onPipelineIndexChangedInNt)
         self.runtimeHandler.pipelineHandler.onDefaultPipelineSet.add(
@@ -882,12 +931,37 @@ class Synapse:
             if pipeline is not None:
                 val = protoToSettingValue(setSettingMSG.value)
                 self.runtimeHandler.updateSetting(
-                    setSettingMSG.setting, setSettingMSG.cameraid, val
+                    setSettingMSG.setting,
+                    setSettingMSG.cameraid,
+                    val,
+                    pipelineIndex=setSettingMSG.pipeline_index,
                 )
             else:
                 err(
                     f"Attempted to set setting on non-existing pipeline (id={setSettingMSG.pipeline_index}, cameraid={setSettingMSG.cameraid})"
                 )
+        elif msgType == MessageTypeProto.SET_TYPE_FOR_PIPELINE:
+            assert_set(msgObj.set_pipeline_type)
+            setTypeMSG: SetPipelineTypeMessageProto = msgObj.set_pipeline_type
+            cameraIndex = setTypeMSG.cameraid
+            pipelineIndex = setTypeMSG.pipeline_index
+            previous = self.runtimeHandler.pipelineHandler.getPipeline(
+                pipelineIndex, cameraIndex
+            )
+            changed = self.runtimeHandler.pipelineHandler.setPipelineType(
+                pipelineIndex, cameraIndex, setTypeMSG.new_type
+            )
+            if changed is not None:
+                disabledCache = getattr(self, "_lastDisabledSettings", None)
+                if disabledCache is not None and previous is not None:
+                    for key in [k for k in disabledCache if k[2] == id(previous)]:
+                        disabledCache.pop(key, None)
+                if (
+                    self.runtimeHandler.pipelineBindings.get(cameraIndex)
+                    == pipelineIndex
+                ):
+                    self.runtimeHandler.setPipelineByIndex(cameraIndex, pipelineIndex)
+                self.runtimeHandler.save()
         elif msgType == MessageTypeProto.SET_PIPELINE_INDEX:
             assert_set(msgObj.set_pipeline_index)
             setPipeIndexMSG: SetPipelineIndexMessageProto = msgObj.set_pipeline_index

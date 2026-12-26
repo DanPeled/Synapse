@@ -21,6 +21,12 @@ class MultiHTMLHandler(SimpleHTTPRequestHandler):
     4. Standard 404 otherwise.
     """
 
+    def end_headers(self):
+        # UIs are rebuilt in place on the coprocessor; revalidation keeps
+        # browsers from showing an older dashboard.html / chunk after an update.
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def do_GET(self):
         # Remove query parameters from the path
         requested_path = self.path.split("?")[0].lstrip("/")

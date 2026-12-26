@@ -268,6 +268,60 @@ class PipelineHandler:
             )
             self.onAddPipeline.call(index, currPipeline, cameraid)
 
+    def setPipelineType(
+        self, index: PipelineID, cameraid: CameraID, typename: PipelineName
+    ) -> Optional[Pipeline]:
+        """Replace an existing pipeline instance with one of a different type.
+
+        The pipeline keeps its index, name and camera settings. A fresh settings
+        instance is created for the new type so stale keys from the previous
+        type cannot leak into it. Listeners receive an ``onAddPipeline`` event
+        with the replacement so the UI gets the new settings and disabled keys.
+        """
+        pipelineType = self.pipelineTypesViaName.get(typename)
+        if pipelineType is None:
+            log.err(f"Cannot set pipeline #{index} to unknown type {typename}")
+            return None
+
+        previous = self.getPipeline(index, cameraid)
+        if (
+            previous is None
+            or cameraid not in self.pipelineTypeNames
+            or index not in self.pipelineTypeNames[cameraid]
+        ):
+            log.err(
+                f"Cannot set type for non-existing pipeline #{index} on camera #{cameraid}"
+            )
+            return None
+
+        if self.pipelineTypeNames[cameraid][index] == typename:
+            return previous
+
+        if pipelineType not in self._cachedSettingsType:
+            self._cachedSettingsType[pipelineType] = (
+                resolveGenericArgument(pipelineType) or PipelineSettings
+            )
+        settingsInst = self._cachedSettingsType[pipelineType]({})
+        newPipeline = pipelineType(settings=settingsInst)
+        newPipeline.name = self.pipelineNames[cameraid][index]
+        newPipeline.pipelineIndex = index
+        newPipeline.cameraIndex = cameraid
+        newPipeline.cameraSettings = self.cameraPipelineSettings.get(cameraid, {}).get(
+            index, previous.getCameraSettings()
+        )
+
+        try:
+            previous.close()
+        except Exception as error:
+            log.err(f"Failed to close replaced pipeline #{index}: {error}")
+        self.pipelineInstanceBindings[cameraid][index] = newPipeline
+        self.pipelineSettings[cameraid][index] = settingsInst
+        self.pipelineTypeNames[cameraid][index] = typename
+
+        log.info(f"Set pipeline #{index} (camera #{cameraid}) to type {typename}")
+        self.onAddPipeline.call(index, newPipeline, cameraid)
+        return newPipeline
+
     def loadPipelineTypes(self, directory: Path) -> Dict[PipelineName, Type[Pipeline]]:
         """Loads all classes that extend Pipeline from Python files in the directory.
 
