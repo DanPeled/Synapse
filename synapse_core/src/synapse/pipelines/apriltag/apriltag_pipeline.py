@@ -78,6 +78,20 @@ class TargetChoosingStrategy(Enum):
     Lowest = 4
 
 
+class ApriltagPoseStrategy(Enum):
+    """Where and what pose data is produced from an AprilTag frame."""
+
+    kCoprocessorFinalOnly = 0
+
+    @classmethod
+    def fromValue(cls, value: int) -> "ApriltagPoseStrategy":
+        try:
+            return cls(value)
+        except ValueError:
+            warn(f"Unknown apriltag pose strategy: {value}, reverting to default (0)")
+            return cls.kCoprocessorFinalOnly
+
+
 @cache
 def getIgnoredDataByVerbosity(verbosity: ApriltagVerbosity) -> Optional[Set[str]]:
     if verbosity == ApriltagVerbosity.kAll:
@@ -286,10 +300,13 @@ class ApriltagPipelineSettings(PipelineSettings):
     #     description="Number of iterations for pose estimation refinement.",
     #     category="<Activity/> Results",
     # )
-    stick_to_ground = settingField(
-        BooleanConstraint(),
-        default=False,
-        description="If True, the detected pose will be constrained to the ground plane.",
+    pose_estimation_strategy = settingField(
+        EnumeratedConstraint.fromEnum(ApriltagPoseStrategy),
+        default=ApriltagPoseStrategy.kCoprocessorFinalOnly.value,
+        description=(
+            "Where pose estimation runs and which pose results are published. "
+            "Currently only the combined coprocessor MultiTag camera pose is available."
+        ),
         category="<Activity/> Results",
     )
     publish_camera_field_pose = settingField(
@@ -298,9 +315,19 @@ class ApriltagPipelineSettings(PipelineSettings):
         description="If True, estimate the camera's pose relative to the field coordinate frame.",
         category="<Activity/> Results",
     )
+    stick_to_ground = settingField(
+        BooleanConstraint(),
+        default=False,
+        description="If True, the detected pose will be constrained to the ground plane.",
+        category="<Activity/> Results",
+    ).disabledIf(
+        bounded=["publish_camera_field_pose"],
+        check=lambda api: not api.getValue("publish_camera_field_pose"),
+    )
     publish_tag_pose_3d = settingField(
         BooleanConstraint(),
         default=False,
+        description="If True, estimate the 3D pose of each detected tag.",
         category="<Activity/> Results",
     )
     verbosity = settingField(
@@ -670,7 +697,15 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             for result in self.tagEstimates
         ]
 
-        fieldposeEnabled = self.getSetting(self.settings.publish_camera_field_pose)
+        poseStrategy = ApriltagPoseStrategy.fromValue(
+            int(self.getSetting(self.settings.pose_estimation_strategy))
+        )
+        # Coprocessor strategies compute the combined camera pose; the robot
+        # strategy leaves pose estimation entirely to robot code.
+        fieldposeEnabled = (
+            poseStrategy == ApriltagPoseStrategy.kCoprocessorFinalOnly
+            and self.getSetting(self.settings.publish_camera_field_pose)
+        )
         stickToGround = self.getSetting(self.settings.stick_to_ground)
         # estimateTag3DPose = self.getSetting(self.settings.publish_tag_pose_3d)
 
