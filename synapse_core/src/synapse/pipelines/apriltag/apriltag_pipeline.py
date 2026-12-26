@@ -37,6 +37,7 @@ from synapse.log import warn
 from synapse.pipelines.apriltag.apriltag_detector import (
     AprilTagDetection,
     AprilTagDetector,
+    ApriltagPoseEstimate,
     CameraPoseEstimate,
     Corners,
     Homography,
@@ -82,6 +83,7 @@ class ApriltagPoseStrategy(Enum):
     """Where and what pose data is produced from an AprilTag frame."""
 
     kCoprocessorFinalOnly = 0
+    kCoprocessorAllTagEstimates = 1
 
     @classmethod
     def fromValue(cls, value: int) -> "ApriltagPoseStrategy":
@@ -304,8 +306,9 @@ class ApriltagPipelineSettings(PipelineSettings):
         EnumeratedConstraint.fromEnum(ApriltagPoseStrategy),
         default=ApriltagPoseStrategy.kCoprocessorFinalOnly.value,
         description=(
-            "Where pose estimation runs and which pose results are published. "
-            "Currently only the combined coprocessor MultiTag camera pose is available."
+            "Where pose estimation runs and which pose results are published: "
+            "the combined coprocessor MultiTag camera pose only, or that pose "
+            "plus per-tag camera-to-tag estimates."
         ),
         category="<Activity/> Results",
     )
@@ -327,8 +330,17 @@ class ApriltagPipelineSettings(PipelineSettings):
     publish_tag_pose_3d = settingField(
         BooleanConstraint(),
         default=False,
-        description="If True, estimate the 3D pose of each detected tag.",
+        description=(
+            "If True, include each tag's camera-relative 3D pose estimate. "
+            "Requires the coprocessor all-tag-estimates strategy."
+        ),
         category="<Activity/> Results",
+    ).disabledIf(
+        bounded=["pose_estimation_strategy"],
+        check=lambda api: (
+            int(api.getValue("pose_estimation_strategy"))
+            != ApriltagPoseStrategy.kCoprocessorAllTagEstimates.value
+        ),
     )
     verbosity = settingField(
         EnumeratedConstraint.fromEnum(ApriltagVerbosity),
@@ -342,6 +354,7 @@ class ApriltagPipelineSettings(PipelineSettings):
 class ApriltagDetectionResult:
     detection: AprilTagDetection
     timestamp: float
+    tagPoseEstimate: Optional[ApriltagPoseEstimate] = None
 
 
 @pipelineResult
@@ -357,6 +370,7 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
     kMeasuredMatrixResolutionKey: Final[str] = "measured_res"
     kCameraPoseFieldSpaceKey: Final[str] = "cameraPose_fieldSpace"
     kCameraPoseTagSpaceKey: Final[str] = "cameraPose_tagSpace"
+    kAlternateCameraPoseTagSpaceKey: Final[str] = "alternate_cameraPose_tagSpace"
     kTagPoseEstimateKey: Final[str] = "tag_estimate"
     kTagAmbiguityKey: Final[str] = "ambiguity"
     kTagPoseEstimateErrorKey: Final[str] = "tag_error"
@@ -678,6 +692,24 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             tag for tag in tags if self.fmap.getTagPose(tag.tagID) is not None
         ]
 
+        poseStrategy = ApriltagPoseStrategy.fromValue(
+            int(self.getSetting(self.settings.pose_estimation_strategy))
+        )
+        fieldposeEnabled = poseStrategy in (
+            ApriltagPoseStrategy.kCoprocessorFinalOnly,
+            ApriltagPoseStrategy.kCoprocessorAllTagEstimates,
+        ) and self.getSetting(self.settings.publish_camera_field_pose)
+        publishTagPoses = (
+            poseStrategy == ApriltagPoseStrategy.kCoprocessorAllTagEstimates
+        )
+        tagPoseEstimates = (
+            self.poseEstimator.estimateTagPoses(usableTags, self.fmap.getTagPose)
+            if publishTagPoses
+            else {}
+        )
+        for result in self.tagEstimates:
+            result.tagPoseEstimate = tagPoseEstimates.get(result.detection.tagID)
+
         # PnP consumes cropped coordinates with an adjusted principal point.
         # Everything shown to callers (overlays, published centers, targeting)
         # uses output-frame coordinates instead.
@@ -690,24 +722,16 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             for tag in usableTags
         ]
         frameTagEstimates = [
-            ApriltagDetectionResult(
-                self._detectionInFrameCoordinates(result.detection, offsetX, offsetY),
-                result.timestamp,
+            replace(
+                result,
+                detection=self._detectionInFrameCoordinates(
+                    result.detection, offsetX, offsetY
+                ),
             )
             for result in self.tagEstimates
         ]
 
-        poseStrategy = ApriltagPoseStrategy.fromValue(
-            int(self.getSetting(self.settings.pose_estimation_strategy))
-        )
-        # Coprocessor strategies compute the combined camera pose; the robot
-        # strategy leaves pose estimation entirely to robot code.
-        fieldposeEnabled = (
-            poseStrategy == ApriltagPoseStrategy.kCoprocessorFinalOnly
-            and self.getSetting(self.settings.publish_camera_field_pose)
-        )
         stickToGround = self.getSetting(self.settings.stick_to_ground)
-        # estimateTag3DPose = self.getSetting(self.settings.publish_tag_pose_3d)
 
         cameraPoseEstimate: Optional[CameraPoseEstimate] = (
             self.poseEstimator.estimate(usableTags, self.fmap.getTagPose)
@@ -786,11 +810,25 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
 class ApriltagsJson:
     @classmethod
     def _tagToDict(cls, tag: ApriltagDetectionResult) -> Dict[str, Any]:
-        return {  # TODO: Expose settings to choose what values to send
+        data: Dict[str, Any] = {  # TODO: Expose settings to choose what values to send
             ApriltagPipeline.kTagIDKey: tag.detection.tagID,
             ApriltagPipeline.kHammingKey: tag.detection.hamming,
             ApriltagPipeline.kTagCenterKey: tag.detection.center,
         }
+        estimate = tag.tagPoseEstimate
+        if estimate is not None:
+            data.update(
+                {
+                    ApriltagPipeline.kCameraPoseTagSpaceKey: estimate.acceptedPose,
+                    ApriltagPipeline.kTagAmbiguityKey: estimate.ambiguity,
+                    ApriltagPipeline.kTagPoseEstimateErrorKey: estimate.acceptedError,
+                }
+            )
+            if estimate.rejectedError > 0.0:
+                data[ApriltagPipeline.kAlternateCameraPoseTagSpaceKey] = (
+                    estimate.rejectedPose
+                )
+        return data
 
     @classmethod
     def toDict(cls, result: ApriltagResult) -> Dict[str, Any]:

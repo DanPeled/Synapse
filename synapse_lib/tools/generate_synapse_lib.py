@@ -164,6 +164,38 @@ PYTHON_HELPERS: Dict[str, Dict[str, Any]] = {
         return self.tagPose_screenSpace[1]
 """,
     },
+    "apriltagCameraToTarget3d": {
+        "imports": {"math", "geometry", "Transform3d"},
+        "code": """    @staticmethod
+    def _toCameraToTargetTransform3d(
+        estimate: Optional[List[float]],
+    ) -> Optional[Transform3d]:
+        if estimate is None:
+            return None
+        if len(estimate) < 6:
+            raise ValueError(
+                "cameraPose_tagSpace must contain [x, y, z, roll, pitch, yaw]"
+            )
+        return Transform3d(
+            translation=Translation3d(estimate[0], estimate[1], estimate[2]),
+            rotation=Rotation3d(
+                math.radians(estimate[3]),
+                math.radians(estimate[4]),
+                math.radians(estimate[5]),
+            ),
+        )
+
+    @property
+    def cameraPose_tagSpace3d(self) -> Optional[Transform3d]:
+        \"\"\"Returns the accepted camera-to-tag transform as a WPILib Transform3d.\"\"\"
+        return self._toCameraToTargetTransform3d(self.cameraPose_tagSpace)
+
+    @property
+    def alternateCameraPose_tagSpace3d(self) -> Optional[Transform3d]:
+        \"\"\"Returns the alternate camera-to-tag transform, or None when unavailable.\"\"\"
+        return self._toCameraToTargetTransform3d(self.alternate_cameraPose_tagSpace)
+""",
+    },
     "apriltagCameraPose3d": {
         "imports": {"math", "geometry"},
         "code": """    @property
@@ -213,6 +245,42 @@ JAVA_HELPERS: Dict[str, Dict[str, Any]] = {
    */
   public double ty() {
     return tagPose_screenSpace[1];
+  }
+
+""",
+    },
+    "apriltagCameraToTarget3d": {
+        "imports": {
+            "org.wpilib.math.geometry.Rotation3d",
+            "org.wpilib.math.geometry.Transform3d",
+            "org.wpilib.math.geometry.Translation3d",
+        },
+        "code": """  /**
+   * Returns the accepted camera-to-tag transform as a WPILib Transform3d.
+   *
+   * @return the camera-to-tag transform, or {@code null} when unavailable
+   */
+  public Transform3d cameraPose_tagSpace3d() {
+    return toCameraToTargetTransform3d(cameraPose_tagSpace);
+  }
+
+  /**
+   * Returns the alternate camera-to-tag transform for ambiguous single-tag estimates.
+   *
+   * @return the alternate camera-to-tag transform, or {@code null} when unavailable
+   */
+  public Transform3d alternateCameraPose_tagSpace3d() {
+    return toCameraToTargetTransform3d(alternateCameraPose_tagSpace);
+  }
+
+  private static Transform3d toCameraToTargetTransform3d(double[] estimate) {
+    if (estimate == null || estimate.length < 6) {
+      return null;
+    }
+    return new Transform3d(
+        new Translation3d(estimate[0], estimate[1], estimate[2]),
+        new Rotation3d(
+            Math.toRadians(estimate[3]), Math.toRadians(estimate[4]), Math.toRadians(estimate[5])));
   }
 
 """,
@@ -774,6 +842,7 @@ def render_python_module(schema: Schema, models: Sequence[Dict[str, Any]]) -> st
     """Render one Python module containing all models for that module."""
     typingImports = {"Any"}
     geometryNeeded = False
+    geometryNames = {"Pose3d", "Rotation3d", "Translation3d"}
     mathNeeded = False
     for model in models:
         for field in model["fields"]:
@@ -781,6 +850,7 @@ def render_python_module(schema: Schema, models: Sequence[Dict[str, Any]]) -> st
         for helper in model.get("helpers", []):
             imports = PYTHON_HELPERS[helper]["imports"]
             geometryNeeded = geometryNeeded or "geometry" in imports
+            geometryNames.update(imports - {"geometry", "math"})
             mathNeeded = mathNeeded or "math" in imports
 
     lines: List[str] = [PYTHON_HEADER, "\nfrom __future__ import annotations\n\n"]
@@ -804,9 +874,7 @@ def render_python_module(schema: Schema, models: Sequence[Dict[str, Any]]) -> st
     if geometryNeeded or crossModuleImports:
         lines.append("\n")
         if geometryNeeded:
-            lines.append(
-                "from wpimath import Pose3d, Rotation3d, Translation3d\n"
-            )
+            lines.append(f"from wpimath import {', '.join(sorted(geometryNames))}\n")
         lines.extend(crossModuleImports)
 
     lines.append("\n\ndef _hashable(value: Any) -> Any:\n")
@@ -835,7 +903,10 @@ def _render_python_class(model: Dict[str, Any]) -> List[str]:
         lines.append("    pass\n")
     for field in model["fields"]:
         lines.append("\n")
-        lines.append(f"    {field['name']}: {python_field_annotation(field)}\n")
+        default = f" = {field['default']!r}" if "default" in field else ""
+        lines.append(
+            f"    {field['name']}: {python_field_annotation(field)}{default}\n"
+        )
         if field.get("doc"):
             lines.append(f'    """{field["doc"]}"""\n')
 

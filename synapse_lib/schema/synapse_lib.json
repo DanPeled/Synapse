@@ -109,7 +109,8 @@
       "doc": "Represents a single detected AprilTag, including its screen-space position.",
       "helpers": [
         "apriltagScreenX",
-        "apriltagScreenY"
+        "apriltagScreenY",
+        "apriltagCameraToTarget3d"
       ],
       "fields": [
         {
@@ -127,6 +128,32 @@
           "name": "tagPose_screenSpace",
           "type": "list<double>",
           "doc": "The center of the tag in screen space, as [x, y] pixels."
+        },
+        {
+          "name": "cameraPose_tagSpace",
+          "type": "optional<list<double>>",
+          "default": null,
+          "doc": "The camera-to-tag transform as [x, y, z, roll, pitch, yaw] in degrees, or null when unavailable."
+        },
+        {
+          "name": "alternate_cameraPose_tagSpace",
+          "javaName": "alternateCameraPose_tagSpace",
+          "type": "optional<list<double>>",
+          "default": null,
+          "doc": "The alternate camera-to-tag transform for an ambiguous tag, or null when unavailable."
+        },
+        {
+          "name": "ambiguity",
+          "type": "double",
+          "default": 0.0,
+          "doc": "Single-tag pose ambiguity: 0.0 when both solutions fit equally well, 1.0 when unambiguous. 0.0 when unavailable."
+        },
+        {
+          "name": "tag_error",
+          "javaName": "tagError",
+          "type": "double",
+          "default": 0.0,
+          "doc": "The reprojection error of the accepted single-tag pose estimate. 0.0 when unavailable."
         }
       ]
     },

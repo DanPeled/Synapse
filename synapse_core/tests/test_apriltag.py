@@ -21,6 +21,7 @@ from synapse.pipelines.apriltag.apriltag_detector import (
     TAG_ID_BLUE,
     AprilTagDetection,
     AprilTagDetector,
+    ApriltagPoseEstimate,
     CameraPoseEstimate,
     drawTagDetectionMarker,
     drawTagDetectionOverlays,
@@ -657,7 +658,8 @@ def test_pose_estimate_uses_single_tag_solver_when_only_one_tag_is_usable():
 
     assert result is not None
     np.testing.assert_allclose(
-        [result.cameraPoseEstimate.X(), result.cameraPoseEstimate.Y()], [5.0, 2.0],
+        [result.cameraPoseEstimate.X(), result.cameraPoseEstimate.Y()],
+        [5.0, 2.0],
         atol=1e-6,
     )
     assert solvePnPGeneric.call_args.kwargs["flags"] == cv2.SOLVEPNP_SQPNP
@@ -711,22 +713,40 @@ class TestApriltagTargetSelection(unittest.TestCase):
         from synapse.pipelines.apriltag.apriltag_pipeline import TargetChoosingStrategy
 
         tags = [
-            self._res(1, (10, 10), (0, 0, 10, 10)),   # area 100, top-left
+            self._res(1, (10, 10), (0, 0, 10, 10)),  # area 100, top-left
             self._res(2, (50, 40), (40, 30, 60, 50)),  # area 400, near center
-            self._res(3, (90, 70), (80, 60, 100, 80)), # area 400? 20x20=400, bottom-right
+            self._res(
+                3, (90, 70), (80, 60, 100, 80)
+            ),  # area 400? 20x20=400, bottom-right
         ]
         # make tag 2 uniquely largest
         tags[1] = self._res(2, (50, 40), (35, 25, 65, 55))  # 30x30 = 900
 
         frame_center = (50.0, 40.0)
 
-        self.assertIsNone(ApriltagPipeline.selectTarget([], TargetChoosingStrategy.LargestArea, frame_center))
-        self.assertIsNone(ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.NoTarget, frame_center))
+        self.assertIsNone(
+            ApriltagPipeline.selectTarget(
+                [], TargetChoosingStrategy.LargestArea, frame_center
+            )
+        )
+        self.assertIsNone(
+            ApriltagPipeline.selectTarget(
+                tags, TargetChoosingStrategy.NoTarget, frame_center
+            )
+        )
 
-        largest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.LargestArea, frame_center)
-        closest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.ClosestCenter, frame_center)
-        highest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Highest, frame_center)
-        lowest = ApriltagPipeline.selectTarget(tags, TargetChoosingStrategy.Lowest, frame_center)
+        largest = ApriltagPipeline.selectTarget(
+            tags, TargetChoosingStrategy.LargestArea, frame_center
+        )
+        closest = ApriltagPipeline.selectTarget(
+            tags, TargetChoosingStrategy.ClosestCenter, frame_center
+        )
+        highest = ApriltagPipeline.selectTarget(
+            tags, TargetChoosingStrategy.Highest, frame_center
+        )
+        lowest = ApriltagPipeline.selectTarget(
+            tags, TargetChoosingStrategy.Lowest, frame_center
+        )
 
         assert largest is not None
         assert closest is not None
@@ -780,8 +800,12 @@ def test_pose_strategy_defaults_to_coprocessor_final_only():
 
     settings = ApriltagPipelineSettings()
     assert settings.getSetting(settings.pose_estimation_strategy) == 0
-    assert ApriltagPoseStrategy.fromValue(0) == ApriltagPoseStrategy.kCoprocessorFinalOnly
-    assert ApriltagPoseStrategy.fromValue(99) == ApriltagPoseStrategy.kCoprocessorFinalOnly
+    assert (
+        ApriltagPoseStrategy.fromValue(0) == ApriltagPoseStrategy.kCoprocessorFinalOnly
+    )
+    assert (
+        ApriltagPoseStrategy.fromValue(99) == ApriltagPoseStrategy.kCoprocessorFinalOnly
+    )
 
 
 def test_stick_to_ground_is_disabled_when_camera_pose_is_disabled():
@@ -827,6 +851,88 @@ def test_final_only_strategy_publishes_combined_pose_without_tag_estimates(
     assert payload["reprojection_error"] == 0.25
     assert len(payload["tags"]) == 1
     assert set(payload["tags"][0]) == {"tag_id", "hamming", "tagPose_screenSpace"}
+
+
+def test_tag_pose_estimate_uses_tag_local_coordinates():
+    cameraMatrix = np.array([[500.0, 0.0, 640.0], [0.0, 500.0, 360.0], [0.0, 0.0, 1.0]])
+    tagSize = 0.1651
+    # Tag faces -X (front toward smaller X); camera sits in front of it facing +X.
+    tagPose = Pose3d(Translation3d(3.0, 2.0, 0.5), Rotation3d(0.0, 0.0, np.pi))
+    cameraPose = Pose3d(Translation3d(1.0, 2.0, 0.5), Rotation3d(0.0, 0.0, 0.0))
+    detection = _projectedTagDetection(tagPose, cameraPose, cameraMatrix, tagSize)
+    estimator = PnPPoseEstimator(
+        PnPPoseEstimator.Config(tagSize, cameraMatrix, np.zeros(5))
+    )
+
+    estimates = estimator.estimateTagPoses([detection], lambda _: tagPose)
+
+    assert 1 in estimates
+    estimate = estimates[1]
+    # Camera is 2m directly in front of the tag.
+    np.testing.assert_allclose(
+        [
+            estimate.acceptedPose.X(),
+            estimate.acceptedPose.Y(),
+            estimate.acceptedPose.Z(),
+        ],
+        [2.0, 0.0, 0.0],
+        atol=1e-4,
+    )
+    assert 0.0 <= estimate.ambiguity <= 1.0
+    assert estimate.acceptedError >= 0.0
+
+
+def test_all_tag_estimates_strategy_publishes_per_tag_pose(tmp_path, monkeypatch):
+    (tmp_path / "field.json").write_text(json.dumps(_fieldJson(1, 16.0)))
+    pipeline = _pipelineWithFieldMap(monkeypatch, tmp_path, "field.json")
+    pipeline.setSetting("pose_estimation_strategy", 1)  # kCoprocessorAllTagEstimates
+    pipeline.setSetting("publish_tag_pose_3d", True)
+
+    detections = [_detection(1, 100, 100)]
+    cameraPose = Pose3d(Translation3d(5.0, 2.0, 0.5), Rotation3d(0.0, 0.0, 0.0))
+    tagEstimate = ApriltagPoseEstimate(
+        ambiguity=0.1,
+        acceptedError=0.02,
+        rejectedError=0.2,
+        acceptedPose=Transform3d(Translation3d(1, 2, 3), Rotation3d()),
+        rejectedPose=Transform3d(Translation3d(4, 5, 6), Rotation3d()),
+    )
+    img = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+    with (
+        patch.object(pipeline.apriltagDetector, "detect", return_value=detections),
+        patch.object(
+            pipeline.poseEstimator,
+            "estimate",
+            return_value=CameraPoseEstimate(0.25, cameraPose),
+        ),
+        patch.object(
+            pipeline.poseEstimator,
+            "estimateTagPoses",
+            return_value={1: tagEstimate},
+        ),
+        patch.object(pipeline, "setDataValue"),
+        patch.object(pipeline, "setResults") as setResults,
+    ):
+        assert pipeline.processFrame(img, 0.0) is img
+
+    payload = setResults.call_args.args[0]
+    assert payload["cameraEstimate_fieldSpace"] is cameraPose
+    tag = payload["tags"][0]
+    assert tag["cameraPose_tagSpace"] is tagEstimate.acceptedPose
+    assert tag["ambiguity"] == 0.1
+    assert tag["tag_error"] == 0.02
+    assert tag["alternate_cameraPose_tagSpace"] is tagEstimate.rejectedPose
+
+
+def test_publish_tag_pose_3d_disabled_outside_all_tag_estimates():
+    settings = ApriltagPipelineSettings()
+    api = settings.getAPI()
+
+    assert "publish_tag_pose_3d" in api.getDisabledSettings()  # default is final-only
+    result = api.setValue("pose_estimation_strategy", 1)
+    assert result.isValid
+    assert "publish_tag_pose_3d" not in api.getDisabledSettings()
 
 
 if __name__ == "__main__":
