@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from image_builder.payload.prepare_project import prepare_project
+from synapse_imager.payload.prepare_project import prepare_project
 
 
 class ProjectPermissionsTest(unittest.TestCase):

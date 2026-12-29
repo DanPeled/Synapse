@@ -26,7 +26,7 @@
 - `synapse_net`: Contains the networking library for the runtime, including NetworkTables and socket communication, as well as Protocol Buffers message definitions.
 - `synapse_lib` Contains the vendordep library for the robot to communicate with the Synapse runtime.
 - `synapse_ui`: Contains the graphical user interface (UI) for interacting with the Synapse runtime.
-- `image_builder`: Builds signed Synapse images for coprocessors with the runtime and a sample project preinstalled.
+- `synapse_imager`: Builds signed Synapse images for coprocessors with the runtime and a sample project preinstalled.
 - `synapse_gradle_plugin`: GradleRIO plugin that deploys the Synapse coprocessor project with robot code and runs Synapse simulation alongside robot simulation. Published through [JitPack](https://jitpack.io/#DanPeled/Synapse); see [its README](synapse_gradle_plugin/README.md).
 
 ## Direct coprocessor connection
@@ -45,7 +45,7 @@ can be connected straight to a computer's Ethernet port instead: with no DHCP
 server both ends pick IPv4 link-local addresses, and the board tries
 `169.254.194.1` first on its built-in Ethernet. Open http://synapse.local:3000,
 or http://169.254.194.1:3000 if mDNS is unavailable.
-See [the image builder hardware notes](image_builder/HARDWARE.md#ethernet-and-usb-c)
+See [the image builder hardware notes](synapse_imager/HARDWARE.md#ethernet-and-usb-c)
 for details.
 
 ## Performance profiling
@@ -76,8 +76,8 @@ stage timers or the multi-camera benchmark scripts for end-to-end measurements.
 
 ## Linux images
 
-The [Linux image builder](image_builder/README.md) creates Synapse images from
-Armbian Debian minimal releases. The [board registry](image_builder/boards.json)
+The [Linux image builder](synapse_imager/README.md) creates Synapse images from
+Armbian Debian minimal releases. The [board registry](synapse_imager/boards.json)
 defines eight targets. Raspberry Pi 4, Pi 5, CM4 and CM5 share one image.
 The other targets are Dragon Q6A and Q8B, Orange Pi 5 and 5 Plus, ROCK 5B and
 5C, and Cubie A5E. The **Synapse Linux images**

@@ -12,7 +12,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-from image_builder.payload.tls_policy import hardened_context
+from synapse_imager.payload.tls_policy import hardened_context
 
 MANIFEST = "https://raw.githubusercontent.com/GoogleChromeLabs/chrome-for-testing/main/data/last-known-good-versions-with-downloads.json"
 

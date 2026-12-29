@@ -6,7 +6,7 @@
 # install.sh refuses the tarball on an image of a different Debian release or
 # architecture. Run on a native ARM64 Linux host with root:
 #
-#   sudo -E bash image_builder/build-python.sh --board raspberrypi \
+#   sudo -E bash synapse_imager/build-python.sh --board raspberrypi \
 #       --work-dir "$RUNNER_TEMP/synapse-python-build" --output dist/synapse-python.tar.xz
 #
 # A local image build without --python-tarball compiles CPython in-image instead.
@@ -46,7 +46,7 @@ mkdir -p "$(dirname -- "$output")" "$work/downloads"
 mapfile -t inputs < <(python3 - "$work/downloads" "$board" <<'PY'
 import json, sys
 from pathlib import Path
-from image_builder import build
+from synapse_imager import build
 
 cache = Path(sys.argv[1])
 with build.open_official(build.SOURCES["armbian_index"]) as response:
@@ -139,10 +139,10 @@ rm -f "$root/etc/resolv.conf"
 cp -L /etc/resolv.conf "$root/etc/resolv.conf"
 stage=$root/tmp/synapse-python-build
 mkdir -p "$stage"
-python3 image_builder/payload/tls_policy.py bundle --output "$stage/ca.pem"
+python3 synapse_imager/payload/tls_policy.py bundle --output "$stage/ca.pem"
 cp "$python_source" "$stage/cpython.tar.gz"
-cp image_builder/payload/build_cpython.sh image_builder/payload/runtime_libraries.py \
-    image_builder/payload/cpython-build-packages.txt "$stage/"
+cp synapse_imager/payload/build_cpython.sh synapse_imager/payload/runtime_libraries.py \
+    synapse_imager/payload/cpython-build-packages.txt "$stage/"
 # shellcheck disable=SC2016 # expanded by the chroot's shell, not this one
 chroot "$root" /usr/bin/env SSL_CERT_FILE=/tmp/synapse-python-build/ca.pem /bin/bash -euo pipefail -c '
     cd /tmp/synapse-python-build

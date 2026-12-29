@@ -32,7 +32,7 @@ LINK_LOCAL_NETWORK = ipaddress.IPv4Network("169.254.0.0/16")
 
 # Subnet the Synapse image assigns to its USB-C Ethernet gadget
 # (10.12.194.1/28 with a DHCP server on the link; see
-# image_builder/payload/network/05-synapse-usb-gadget.network).
+# synapse_imager/payload/network/05-synapse-usb-gadget.network).
 GADGET_NETWORK = ipaddress.IPv4Network("10.12.194.0/28")
 
 # Interface name hints used only for labeling/diagnostics. Detection is based

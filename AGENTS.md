@@ -15,7 +15,7 @@ vision runtime.
 | `synapse_sim` | 3D simulator + headless renderer (`assets/viewer.bundle.js` is committed) |
 | `synapse_manager` | Tauri desktop manager (vite + tsc, Rust via cargo) |
 | `synapse_gradle_plugin` | GradleRIO deploy/sim plugin (Java + Gradle, published via JitPack) |
-| `image_builder` | Signed Armbian device-image builder (see below) |
+| `synapse_imager` | Signed Armbian device-image builder (see below) |
 | `examples` | Robot-side example projects |
 
 ## Remotes and branches
@@ -52,7 +52,7 @@ vision runtime.
 - `opencv_contrib_python` is a superset of `opencv_python` (includes
   `cv2.aruco`); depend on contrib only.
 
-## Image builder (`image_builder/`)
+## Image builder (`synapse_imager/`)
 
 Builds signed Armbian Debian **minimal** images with Synapse preinstalled.
 
@@ -68,8 +68,8 @@ Builds signed Armbian Debian **minimal** images with Synapse preinstalled.
   GitHub release on `v*` tags). Boards without a recommended Armbian image may
   opt into the verified community (`csc`) build with `allow_community` in
   `boards.json`.
-- Local build needs native ARM64 Linux + root: `bash image_builder/build-wheel.sh`,
-  then `python3 -m image_builder.build build --board <board> --wheel dist/image-builder/*.whl --work-dir <fresh> [--python-tarball ...] [--wheelhouse ...]`.
+- Local build needs native ARM64 Linux + root: `bash synapse_imager/build-wheel.sh`,
+  then `python3 -m synapse_imager.build build --board <board> --wheel dist/synapse-imager/*.whl --work-dir <fresh> [--python-tarball ...] [--wheelhouse ...]`.
 - **Do not weaken the security invariants**: official HTTPS URLs only
   (`official_url`), SHA256 + Armbian signature verification, TLS trust policy
   (`payload/tls_policy.py`, `check_runtime.ts` — distrusts compromised eMudhra
@@ -80,8 +80,9 @@ Builds signed Armbian Debian **minimal** images with Synapse preinstalled.
   UUIDs never move; 256 MiB margin) so 8 GB SD/eMMC suffice; Armbian first boot
   re-expands it. `fstrim` runs after the shrink so deleted build files compress
   as zeros.
-- `synapse_imager/` and `release_images.yml`/`publish_images.yml` were removed
-  on purpose — `image_builder/` owns device images now. Do not re-add them.
+- The legacy QEMU-based imager and `release_images.yml`/`publish_images.yml` were
+  replaced on purpose — the new `synapse_imager/` owns device images now.
+  Do not re-add them.
 
 ## CI conventions
 
@@ -97,13 +98,13 @@ Builds signed Armbian Debian **minimal** images with Synapse preinstalled.
 ## Before pushing — verification checklist
 
 1. `python -m compileall -q` on changed Python files; `bash -n` on changed
-   shell scripts (CI also runs `shellcheck image_builder/`).
+   shell scripts (CI also runs `shellcheck synapse_imager/`).
 2. Every `.github/workflows/*.yml` still parses as YAML.
 3. `bun install --frozen-lockfile` in `synapse_ui`, `synapse_sim`,
    `synapse_manager`; `bun run build` / `build:headless` succeed.
-4. `python3 -m image_builder.build resolve --board <board>` resolves against
+4. `python3 -m synapse_imager.build resolve --board <board>` resolves against
    the live Armbian index.
-5. `image_builder/tests` pass under pytest. The
+5. `synapse_imager/tests` pass under pytest. The
    `test_project_permissions` check needs Linux root.
 6. Git hygiene: no conflict markers, no `*.rej`/`*.orig`, no temp dirs
    (`.tmp-test`, `__pycache__` are never committed), `git fsck` clean.

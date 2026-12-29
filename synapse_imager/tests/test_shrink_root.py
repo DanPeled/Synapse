@@ -4,7 +4,7 @@
 
 import pytest
 
-from image_builder.payload.shrink_root import plan_shrink
+from synapse_imager.payload.shrink_root import plan_shrink
 
 
 def table(partitions):

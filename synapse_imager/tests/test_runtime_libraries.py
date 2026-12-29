@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-from image_builder.payload import runtime_libraries as rl
+from synapse_imager.payload import runtime_libraries as rl
 
 LDD = """\
 \tlinux-vdso.so.1 (0x0000ffff9f5c0000)

@@ -190,7 +190,7 @@ def test_remove_static_address_clears_network_manager() -> None:
 
 def test_image_static_ip_commands_match_installed_policy() -> None:
     helper = "/usr/lib/synapse-image/static-ip"
-    payload = Path(__file__).resolve().parents[2] / "image_builder" / "payload"
+    payload = Path(__file__).resolve().parents[2] / "synapse_imager" / "payload"
     installer = (payload / "install.sh").read_text(encoding="utf-8")
     assert f"install -m 0755 static_ip.py {helper}" in installer
     rules = next(line for line in installer.splitlines() if line.startswith("synapse ALL="))

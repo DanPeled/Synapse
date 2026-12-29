@@ -23,7 +23,7 @@ const PING: &str = "PING_DISCOVERY";
 const LINK_LOCAL_BROADCAST: &str = "169.254.255.255";
 // Broadcast address of the Synapse image's USB-C gadget subnet
 // (10.12.194.1/28 with a DHCP server on the link; see
-// image_builder/payload/network/05-synapse-usb-gadget.network).
+// synapse_imager/payload/network/05-synapse-usb-gadget.network).
 const GADGET_BROADCAST: &str = "10.12.194.15";
 
 /// Pick the advertised address best suited for reaching `source` (the reply's

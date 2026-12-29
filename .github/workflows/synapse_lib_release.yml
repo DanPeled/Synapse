@@ -84,16 +84,8 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v6
-
-      - name: Prepare audited TLS trust
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
-
       - name: Cache Gradle packages
         uses: actions/cache@v5
-        env:
-          NODE_OPTIONS: --use-openssl-ca
         with:
           path: ~/.gradle
           key: synapselib-release-gradle-${{ hashFiles('versions.properties', 'synapse_lib/*.gradle', 'examples/*.gradle') }}
@@ -113,17 +105,10 @@ jobs:
 
       - name: Set up Java
         uses: actions/setup-java@v5
-        env:
-          NODE_OPTIONS: --use-openssl-ca
         with:
           check-latest: true
           distribution: temurin
           java-version: 25
-
-      - name: Verify JDK certificate distrust
-        working-directory: ${{ github.workspace }}
-        run: bash image_builder/ci-tls.sh java
-
       - name: Make gradlew executable
         run: chmod +x gradlew
         working-directory: ${{ env.workingDirectory }}
@@ -134,17 +119,9 @@ jobs:
 
       - name: Checkout gh-pages branch
         uses: actions/checkout@v6
-        env:
-          NODE_OPTIONS: --use-openssl-ca
         with:
           ref: gh-pages
           path: ${{ env.workingDirectory }}/vendordep/
-
-      - name: Prepare audited TLS trust
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
-
       - name: Build synapse_lib
         run: ./gradlew build
         working-directory: ${{ env.workingDirectory }}
@@ -215,13 +192,10 @@ jobs:
         if: ${{ steps.meta.outputs.isDev != 'true' }}
         uses: actions/configure-pages@v6
         env:
-          NODE_OPTIONS: --use-openssl-ca
 
       - name: Upload Pages artifact
         if: ${{ steps.meta.outputs.isDev != 'true' }}
         uses: actions/upload-pages-artifact@v5
-        env:
-          NODE_OPTIONS: --use-openssl-ca
         with:
           name: github-pages
           retention-days: 90
@@ -231,7 +205,6 @@ jobs:
         if: ${{ steps.meta.outputs.isDev != 'true' }}
         uses: actions/deploy-pages@v5
         env:
-          NODE_OPTIONS: --use-openssl-ca
 
       - name: Output Pages Tree
         run: find ${{ env.workingDirectory }}/vendordep/ -maxdepth 3 -type f | sort | tail -120

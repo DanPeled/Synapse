@@ -1,6 +1,6 @@
 import pytest
 
-from image_builder.payload.boot_partitions import boot_mounts
+from synapse_imager.payload.boot_partitions import boot_mounts
 
 
 def devices():

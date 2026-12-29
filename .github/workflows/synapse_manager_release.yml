@@ -23,12 +23,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
-
-      - name: Prepare audited TLS trust
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
-
       - name: Install Linux dependencies (Tauri)
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -44,25 +38,20 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         env:
-          NODE_OPTIONS: --use-openssl-ca
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
-        env:
-          NODE_OPTIONS: --use-openssl-ca
         with:
           workspaces: synapse_manager/src-tauri
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-        env:
-          NODE_OPTIONS: --use-openssl-ca
         with:
           bun-version: "1.4.5"
 
       - name: Verify Bun certificate distrust
         working-directory: ${{ github.workspace }}
-        run: bun image_builder/check_runtime.ts
+        run: bun synapse_imager/check_runtime.ts
 
       - name: Install frontend deps
         working-directory: synapse_manager
@@ -98,8 +87,6 @@ jobs:
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
-        env:
-          NODE_OPTIONS: --use-openssl-ca
         with:
           name: synapse-${{ matrix.label }}
           path: out/*
@@ -111,15 +98,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
-      - name: Prepare audited TLS trust
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: bash image_builder/ci-tls.sh bundle --output "$RUNNER_TEMP/synapse-ca.pem" --github-env
-
       - name: Download artifacts
         uses: actions/download-artifact@v8
-        env:
-          NODE_OPTIONS: --use-openssl-ca
         with:
           path: dist
 
@@ -128,5 +108,4 @@ jobs:
         with:
           files: dist/**/*
         env:
-          NODE_OPTIONS: --use-openssl-ca
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

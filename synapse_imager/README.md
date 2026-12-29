@@ -79,24 +79,24 @@ number. It refuses images whose root is not the final partition.
 
 ```sh
 python3.12 -m venv .venv
-.venv/bin/python image_builder/payload/tls_policy.py bootstrap
+.venv/bin/python synapse_imager/payload/tls_policy.py bootstrap
 .venv/bin/python -m pip install build
-SYNAPSE_BUILD_PYTHON="$PWD/.venv/bin/python" bash image_builder/build-wheel.sh
+SYNAPSE_BUILD_PYTHON="$PWD/.venv/bin/python" bash synapse_imager/build-wheel.sh
 
 # Inspect the current upstream selection without downloading an image.
-python3 -m image_builder.build resolve --board orangepi5-plus
+python3 -m synapse_imager.build resolve --board orangepi5-plus
 
 # Supply the exact wheel filename produced above. Use a fresh work directory.
 # --python-tarball and --wheelhouse are optional; without them the image
 # compiles CPython itself and pip downloads from PyPI inside the chroot.
-python3 -m image_builder.build build --board orangepi5-plus \
-  --wheel dist/image-builder/synapsefrc-2027.0.0a1-py3-none-any.whl \
+python3 -m synapse_imager.build build --board orangepi5-plus \
+  --wheel dist/synapse-imager/synapsefrc-2027.0.0a1-py3-none-any.whl \
   --python-tarball dist/synapse-python.tar.xz \
   --wheelhouse dist/wheelhouse \
   --work-dir /var/tmp/synapse-orangepi5-plus --output-dir dist/images
 
 # Build the shared CPython once yourself (used by --python-tarball):
-sudo bash image_builder/build-python.sh --board raspberrypi \
+sudo bash synapse_imager/build-python.sh --board raspberrypi \
   --work-dir /var/tmp/synapse-python-build --output dist/synapse-python.tar.xz
 ```
 
@@ -248,9 +248,9 @@ and transitive apt/PyPI dependencies intentionally follow upstream updates;
 these are traceable builds, not byte-for-byte reproducible builds.
 
 ```sh
-.venv/bin/python -m pytest image_builder/tests -q
-shellcheck image_builder/*.sh image_builder/payload/*.sh image_builder/payload/synapse-firstboot \
-  image_builder/payload/synapse-usb-ethernet image_builder/payload/synapse-pwm-permissions
+.venv/bin/python -m pytest synapse_imager/tests -q
+shellcheck synapse_imager/*.sh synapse_imager/payload/*.sh synapse_imager/payload/synapse-firstboot \
+  synapse_imager/payload/synapse-usb-ethernet synapse_imager/payload/synapse-pwm-permissions
 ```
 
 Chroot validation checks native imports, AprilTag dictionary support, packaged

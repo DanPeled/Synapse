@@ -18,7 +18,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from image_builder.payload.tls_policy import hardened_context
+from synapse_imager.payload.tls_policy import hardened_context
 
 HERE = Path(__file__).resolve().parent
 BOARDS = json.loads((HERE / "boards.json").read_text())
@@ -89,7 +89,7 @@ class OfficialRedirects(urllib.request.HTTPRedirectHandler):
 
 def open_official(url: str):
     request = urllib.request.Request(
-        official_url(url), headers={"User-Agent": "Synapse-image-builder/1"}
+        official_url(url), headers={"User-Agent": "Synapse-imager/1"}
     )
     # Keep the platform proxy, normal CA trust and TLS verification enabled.
     return urllib.request.build_opener(

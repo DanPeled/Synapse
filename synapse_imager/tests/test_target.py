@@ -1,6 +1,6 @@
 import pytest
 
-from image_builder.payload.check_target import check_target, release_fields
+from synapse_imager.payload.check_target import check_target, release_fields
 
 
 def base_root(

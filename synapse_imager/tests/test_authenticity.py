@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from image_builder import build
+from synapse_imager import build
 
 
 def test_only_registry_listed_https_mirror_paths_are_accepted(monkeypatch):

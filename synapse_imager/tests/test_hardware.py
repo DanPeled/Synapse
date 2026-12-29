@@ -5,8 +5,8 @@ import xml.etree.ElementTree as xml
 
 import pytest
 
-from image_builder import build
-from image_builder.payload import hardware
+from synapse_imager import build
+from synapse_imager.payload import hardware
 
 HAS_DTC = shutil.which("dtc") and shutil.which("fdtoverlay")
 

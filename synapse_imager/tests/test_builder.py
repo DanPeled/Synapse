@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from image_builder import build
+from synapse_imager import build
 
 
 def asset(board="rpi4b", version="26.8.1", distro="trixie", branch=None, **changes):

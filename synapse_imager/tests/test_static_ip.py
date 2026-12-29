@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from image_builder.payload import static_ip
+from synapse_imager.payload import static_ip
 
 
 def test_static_ip_set_clear_and_rollback(tmp_path, monkeypatch):

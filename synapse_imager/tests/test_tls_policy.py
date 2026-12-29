@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from image_builder.payload import tls_policy
+from synapse_imager.payload import tls_policy
 
 ROOTS = Path(__file__).parent / "fixtures/tls-roots.pem"
 

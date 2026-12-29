@@ -2,7 +2,7 @@ import zipfile
 
 import pytest
 
-from image_builder.setup_browser import extract_browser, official_download
+from synapse_imager.setup_browser import extract_browser, official_download
 
 
 def test_official_browser_metadata_url():
