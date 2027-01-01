@@ -237,6 +237,22 @@ class TestPublishFrame(unittest.TestCase):
         release()
         self.handle.returnLease.assert_called_once_with(lease)
 
+    def test_publish_frame_uses_custom_release_callback(self):
+        self.handler.cameraHandles[0] = self.handle
+        lane = MagicMock()
+        self.handler._publishLanes[0] = lane
+        frame = np.zeros((2, 2, 3), dtype=np.uint8)
+        customRelease = MagicMock()
+
+        transferred = self.handler.publishFrame(
+            frame, self.handle, lease=(4, 2), releaseLease=customRelease
+        )
+
+        assert transferred is True
+        lane.enqueueBorrowed.call_args.args[2]()
+        customRelease.assert_called_once_with()
+        self.handle.returnLease.assert_not_called()
+
     def test_publish_throttle_uses_the_camera_maximum_fps(self):
         handle = MagicMock()
         handle.cameraIndex = 5

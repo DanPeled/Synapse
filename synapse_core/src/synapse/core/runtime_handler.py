@@ -6,13 +6,26 @@
 import faulthandler
 import math
 import os
+import queue
 import tempfile
 import threading
 import time
 import traceback
 from asyncio import Queue
+from functools import partial
 from pathlib import Path
-from typing import Any, Dict, Final, Iterable, List, Optional, Tuple, TypeAlias, cast
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Final,
+    Iterable,
+    List,
+    Optional,
+    Tuple,
+    TypeAlias,
+    cast,
+)
 
 import cv2
 import numpy as np
@@ -89,6 +102,78 @@ _ROTATIONS: Final[dict[int, int]] = {
     180: cv2.ROTATE_180,
     270: cv2.ROTATE_90_COUNTERCLOCKWISE,
 }
+
+
+class _RotatedFramePool:
+    """Bounded pool of reusable rotated buffers with publish-lease handoff.
+
+    A rotated frame is no longer the camera handle's own buffer, so without a
+    lease the publish lane must copy the full frame before resizing it. This
+    pool gives the lane a borrowed buffer instead, keeping newest-frame
+    semantics and bounding in-flight storage to two pooled buffers (plus at
+    most one one-off buffer if the publisher is stalled).
+    """
+
+    _POOL_SIZE = 2
+
+    def __init__(self, shape: Tuple[int, ...], dtype: np.dtype) -> None:
+        self._shape = shape
+        self._dtype = dtype
+        self._lock = threading.Lock()
+        self._free: "queue.LifoQueue[Tuple[int, np.ndarray]]" = queue.LifoQueue(
+            maxsize=self._POOL_SIZE
+        )
+        self._buffers = [np.empty(shape, dtype=dtype) for _ in range(self._POOL_SIZE)]
+        for index, buffer in enumerate(self._buffers):
+            self._free.put_nowait((index, buffer))
+        self._generation = 0
+        self._currentLease: Optional[Tuple[int, int]] = None
+
+    def acquire(self) -> np.ndarray:
+        """Take a buffer for the current frame, releasing any unclaimed lease."""
+        with self._lock:
+            self._returnLocked(self._currentLease)
+            self._currentLease = None
+            try:
+                index, buffer = self._free.get_nowait()
+            except queue.Empty:
+                # A slow publisher can hold both pooled buffers; allocate a
+                # one-off buffer instead of blocking the camera worker.
+                index = -1
+                buffer = np.empty(self._shape, dtype=self._dtype)
+            lease = (self._generation, index)
+            self._currentLease = lease
+            return buffer
+
+    def takeLease(self) -> Optional[Tuple[int, int]]:
+        """Transfer ownership of the current buffer to another thread."""
+        with self._lock:
+            lease = self._currentLease
+            self._currentLease = None
+            return lease
+
+    def discardLease(self) -> None:
+        """Return the current buffer when it will not be handed to the lane."""
+        with self._lock:
+            self._returnLocked(self._currentLease)
+            self._currentLease = None
+
+    def returnLease(self, lease: Tuple[int, int]) -> None:
+        """Return a borrowed buffer once the publisher is done with it."""
+        with self._lock:
+            self._returnLocked(lease)
+
+    def _returnLocked(self, lease: Optional[Tuple[int, int]]) -> None:
+        if lease is None:
+            return
+        generation, index = lease
+        if generation != self._generation or index < 0:
+            return
+        try:
+            self._free.put_nowait((index, self._buffers[index]))
+        except queue.Full:
+            pass
+
 
 # UI changes often arrive in bursts. Wait for a short quiet period before
 # writing, but bound the wait so a continuous stream still produces saves.
@@ -199,7 +284,7 @@ class RuntimeManager:
         self._stageProfilers: Dict[CameraID, StageProfiler] = {}
         self._frameSequence: Dict[CameraID, int] = {}
         self._frameFixtureCache: Dict[
-            CameraID, Tuple[Any, int, Tuple[int, int], int, np.ndarray]
+            CameraID, Tuple[Any, int, Tuple[int, int], int, _RotatedFramePool]
         ] = {}
         # Persistent pipeline failures must not format/log a full traceback on
         # every camera frame. This reports the first failure per camera, then
@@ -840,6 +925,9 @@ class RuntimeManager:
             if stageProfiler is not None:
                 stageProfiler.record("fixture", fixtureStart)
 
+        fixtureFrame = frame
+        fixtureEntry = self._frameFixtureCache.get(cameraIndex)
+        fixturePool = fixtureEntry[4] if fixtureEntry is not None else None
         processedFrame = frame
         if pipeline is not None:
             sequence = self._frameSequence.get(cameraIndex, 0) + 1
@@ -915,33 +1003,43 @@ class RuntimeManager:
         except Exception:
             pass
 
-        # Only a frame that is still the camera's own buffer can be borrowed.
-        # The orientation fixture replaces ``frame`` with a reusable rotated
-        # destination, so compare against the original camera buffer rather
-        # than the possibly rebound local. Pipelines and fixtures that return
-        # a derived array must be copied by the publish lane while the original
-        # lease is still held by this worker.
+        # A frame can be borrowed when it is still a pool-owned buffer: either
+        # the camera handle's own buffer, or the orientation fixture's reusable
+        # rotated destination. Pipelines and fixtures that return a derived
+        # array must be copied by the publish lane while the original lease is
+        # still held by this worker.
         lease = None
+        releaseLease: Optional[Callable[[], None]] = None
         if processedFrame is cameraFrame:
             takeLease = getattr(handle, "takeLease", None)
             if takeLease is not None:
                 lease = takeLease()
+                if lease is not None:
+                    releaseLease = partial(handle.returnLease, lease)
+        elif fixturePool is not None and processedFrame is fixtureFrame:
+            lease = fixturePool.takeLease()
+            if lease is not None:
+                releaseLease = partial(fixturePool.returnLease, lease)
+        elif fixturePool is not None:
+            fixturePool.discardLease()
 
         transferredLease = False
         publishStart = time.perf_counter() if stageProfiler is not None else 0.0
         try:
             transferredLease = self.cameraHandler.publishFrame(
-                processedFrame, handle, fps=int(cameraFps), lease=lease
+                processedFrame,
+                handle,
+                fps=int(cameraFps),
+                lease=lease,
+                releaseLease=releaseLease,
             )
         except Exception:
             pass
         finally:
             if stageProfiler is not None:
                 stageProfiler.record("publish", publishStart)
-            if lease is not None and not transferredLease:
-                returnLease = getattr(handle, "returnLease", None)
-                if returnLease is not None:
-                    returnLease(lease)
+            if lease is not None and not transferredLease and releaseLease is not None:
+                releaseLease()
 
         try:
             tracker = self._performanceTrackers.get(cameraIndex)
@@ -1281,7 +1379,9 @@ class RuntimeManager:
         orientation = settings.getSetting(CameraSettings.orientation.key)
         rotation = _ROTATIONS.get(orientation)
         if rotation is None:
-            self._frameFixtureCache.pop(cameraIndex, None)
+            stale = self._frameFixtureCache.pop(cameraIndex, None)
+            if stale is not None:
+                stale[4].discardLease()
             return frame
 
         height, width = frame.shape[:2]
@@ -1293,22 +1393,25 @@ class RuntimeManager:
             and cached[1] == orientation
             and cached[2] == shape
         ):
-            destination = cached[4]
+            pool = cached[4]
         else:
             rotatedShape = (
                 (width, height, frame.shape[2])
                 if rotation != cv2.ROTATE_180
                 else frame.shape
             )
-            destination = np.empty(rotatedShape, dtype=frame.dtype)
+            if cached is not None:
+                cached[4].discardLease()
+            pool = _RotatedFramePool(rotatedShape, frame.dtype)
             self._frameFixtureCache[cameraIndex] = (
                 pipeline,
                 orientation,
                 shape,
                 rotation,
-                destination,
+                pool,
             )
 
+        destination = pool.acquire()
         cv2.rotate(frame, rotation, dst=destination)
         return destination
 
@@ -1570,6 +1673,9 @@ class RuntimeManager:
             self.versionPublisher = None
 
         self.pipelineHandler.cleanup()
+        for entry in self._frameFixtureCache.values():
+            entry[4].discardLease()
+        self._frameFixtureCache.clear()
 
         log.info("Releasing camera resources...")
         self.cameraHandler.cleanup()

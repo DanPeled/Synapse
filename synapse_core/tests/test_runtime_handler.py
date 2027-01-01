@@ -15,7 +15,7 @@ import pytest
 from ntcore import ValueEventData
 from synapse import Pipeline, PipelineSettings
 from synapse.core.pipeline import FrameResult, PipelineResult
-from synapse.core.runtime_handler import RuntimeManager
+from synapse.core.runtime_handler import RuntimeManager, _RotatedFramePool
 from synapse.core.settings_api import CameraSettings
 from synapse_net.socketServer import WebSocketServer
 
@@ -619,7 +619,37 @@ class TestRuntimeManager(unittest.TestCase):
         handle.takeLease.assert_not_called()
         assert self.mock_camera_handler.publishFrame.call_args.kwargs["lease"] is None
 
-    def test_rotated_fixture_frame_is_not_borrowed_from_the_camera_pool(self):
+    def test_rotated_fixture_frame_is_borrowed_from_the_fixture_pool(self):
+        handle = MagicMock()
+        handle.takeLease.return_value = (7, 1)
+        self.mock_camera_handler.cameraHandles = {0: handle}
+        self.mock_camera_handler.publishFrame.return_value = True
+        self.handler.pipelineBindings = {0: 0}
+        self.handler.sendLatency = MagicMock()
+        pipeline = MagicMock()
+        pipeline.processFrame.return_value = None
+        cameraSettings = MagicMock()
+        cameraSettings.getSetting.side_effect = lambda key: (
+            90 if key == CameraSettings.orientation.key else None
+        )
+        pipeline.getCameraSettings.return_value = cameraSettings
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+
+        self.handler._processAndPublishFrame(0, frame)
+
+        handle.takeLease.assert_not_called()
+        kwargs = self.mock_camera_handler.publishFrame.call_args.kwargs
+        assert kwargs["lease"] is not None
+        releaseLease = kwargs["releaseLease"]
+        assert callable(releaseLease)
+
+        pool = self.handler._frameFixtureCache[0][4]
+        with patch.object(pool, "returnLease", wraps=pool.returnLease) as returnLease:
+            releaseLease()
+            returnLease.assert_called_once_with(kwargs["lease"])
+
+    def test_untransferred_rotated_fixture_lease_is_returned(self):
         handle = MagicMock()
         handle.takeLease.return_value = (7, 1)
         self.mock_camera_handler.cameraHandles = {0: handle}
@@ -636,10 +666,40 @@ class TestRuntimeManager(unittest.TestCase):
         self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
         frame = np.zeros((4, 6, 3), dtype=np.uint8)
 
-        self.handler._processAndPublishFrame(0, frame)
+        with patch.object(
+            _RotatedFramePool, "returnLease", autospec=True
+        ) as returnLease:
+            self.handler._processAndPublishFrame(0, frame)
 
-        handle.takeLease.assert_not_called()
-        assert self.mock_camera_handler.publishFrame.call_args.kwargs["lease"] is None
+        kwargs = self.mock_camera_handler.publishFrame.call_args.kwargs
+        assert kwargs["lease"] is not None
+        assert returnLease.call_args.args[1] == kwargs["lease"]
+
+    def test_derived_frame_discards_rotated_fixture_lease(self):
+        handle = MagicMock()
+        self.mock_camera_handler.cameraHandles = {0: handle}
+        self.mock_camera_handler.publishFrame.return_value = True
+        self.handler.pipelineBindings = {0: 0}
+        self.handler.sendLatency = MagicMock()
+        pipeline = MagicMock()
+        pipeline.processFrame.return_value = None
+        cameraSettings = MagicMock()
+        cameraSettings.getSetting.side_effect = lambda key: (
+            90 if key == CameraSettings.orientation.key else None
+        )
+        pipeline.getCameraSettings.return_value = cameraSettings
+        self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
+        derived = np.ones((6, 4, 3), dtype=np.uint8)
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+
+        with patch.object(self.handler, "handleResults", return_value=derived):
+            self.handler._processAndPublishFrame(0, frame)
+
+        kwargs = self.mock_camera_handler.publishFrame.call_args.kwargs
+        assert kwargs["lease"] is None
+        assert kwargs["releaseLease"] is None
+        pool = self.handler._frameFixtureCache[0][4]
+        assert pool.takeLease() is None
 
     def test_untransferred_lease_is_returned_after_throttled_publication(self):
         handle = MagicMock()
@@ -716,6 +776,44 @@ class TestHandleFramePublishing(unittest.TestCase):
         self.handler.cameraViewIDs[0] = self.handler.DEFAULT_STEP
 
         self.assertIsNone(self.handler.handleFramePublishing(None, 0))
+
+
+class TestRotatedFramePool(unittest.TestCase):
+    def test_reuses_the_same_buffer_when_no_lease_is_outstanding(self):
+        pool = _RotatedFramePool((4, 6, 3), np.dtype(np.uint8))
+
+        first = pool.acquire()
+        second = pool.acquire()
+
+        self.assertIs(first, second)
+        self.assertEqual(first.shape, (4, 6, 3))
+
+    def test_supports_two_in_flight_leases_without_blocking(self):
+        pool = _RotatedFramePool((4, 6, 3), np.dtype(np.uint8))
+
+        first = pool.acquire()
+        firstLease = pool.takeLease()
+        second = pool.acquire()
+        secondLease = pool.takeLease()
+        third = pool.acquire()
+
+        self.assertIsNot(first, second)
+        self.assertEqual(third.shape, (4, 6, 3))
+        pool.returnLease(firstLease)  # type: ignore[arg-type]
+        pool.returnLease(secondLease)  # type: ignore[arg-type]
+        reused = pool.acquire()
+        self.assertTrue(reused is first or reused is second)
+        pool.discardLease()
+        for lease in (firstLease, secondLease):
+            pool.returnLease(lease)  # type: ignore[arg-type]
+
+    def test_discard_returns_unclaimed_buffer(self):
+        pool = _RotatedFramePool((4, 6, 3), np.dtype(np.uint8))
+
+        first = pool.acquire()
+        pool.discardLease()
+        self.assertIs(pool.acquire(), first)
+        pool.discardLease()
 
 
 if __name__ == "__main__":
