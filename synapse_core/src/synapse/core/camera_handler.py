@@ -1101,12 +1101,17 @@ class CameraHandler:
         handle: CameraHandle,
         fps: Optional[int] = None,
         lease: Optional[Tuple[int, int]] = None,
+        releaseLease: Optional[Callable[[], None]] = None,
     ) -> bool:
         """Hand a throttled frame to the camera's stream/record lane.
 
-        Returns True when the camera buffer lease was transferred to the lane.
+        Returns True when the frame buffer's lease was transferred to the lane.
         The camera worker must not release the frame in that case. At maximum
         resolution this also avoids copying the full frame on the worker.
+
+        ``releaseLease`` overrides how a transferred lease is returned; by
+        default it releases a camera-handle lease. Runtime-owned transformed
+        buffers (such as rotated frames) pass their own release callback.
         """
         assert frame is not None
         if not self._publishingEnabled:
@@ -1131,7 +1136,8 @@ class CameraHandler:
             lane.enqueue(frame, fps)
             return False
 
-        lane.enqueueBorrowed(frame, fps, lambda lease=lease: handle.returnLease(lease))
+        release = releaseLease or (lambda lease=lease: handle.returnLease(lease))
+        lane.enqueueBorrowed(frame, fps, release)
         return True
 
     @staticmethod
