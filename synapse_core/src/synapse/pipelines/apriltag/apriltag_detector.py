@@ -139,6 +139,9 @@ class AprilTagDetector(ABC):
         sharpening: float = 0.25
         maxDetections: int = 64
         fitTagEdges: bool = False
+        # None (or 1.0) lets NAPA estimate a per-tag correction curve; a value
+        # above 1 tells it the gamma already encoded into the camera's pixels.
+        cameraGamma: Optional[float] = None
 
     @abstractmethod
     def detect(self, frame: Buffer) -> List[AprilTagDetection]:
