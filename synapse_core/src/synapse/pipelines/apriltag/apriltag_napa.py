@@ -50,6 +50,8 @@ class NapaApriltagDetector(AprilTagDetector):
             min_border_cells=int(config.minBorderCells),
             sharpening=float(config.sharpening),
             max_detections=int(config.maxDetections),
+            # NAPA's interior-edge corner fit is calibrated for tag36h11 only.
+            fit_tag_edges=bool(config.fitTagEdges) and family == "tag36h11",
         )
 
     @staticmethod
@@ -61,6 +63,7 @@ class NapaApriltagDetector(AprilTagDetector):
             config.minBorderCells,
             config.sharpening,
             config.maxDetections,
+            config.fitTagEdges,
         )
 
     def _replaceDetector(self, family: str, config: AprilTagDetector.Config) -> None:

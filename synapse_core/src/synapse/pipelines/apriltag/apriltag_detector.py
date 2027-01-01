@@ -138,6 +138,7 @@ class AprilTagDetector(ABC):
         minBorderCells: int = 22
         sharpening: float = 0.25
         maxDetections: int = 64
+        fitTagEdges: bool = False
 
     @abstractmethod
     def detect(self, frame: Buffer) -> List[AprilTagDetection]:
