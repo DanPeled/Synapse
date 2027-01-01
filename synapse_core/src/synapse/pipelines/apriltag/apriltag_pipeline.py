@@ -272,6 +272,20 @@ class ApriltagPipelineSettings(PipelineSettings):
         description="Maximum number of tags returned per frame.",
         category="<Toolbox/> Detection",
     )
+    fit_tag_edges = settingField(
+        BooleanConstraint(),
+        default=True,
+        description=(
+            "Refine tag corners against interior cell edges and estimate blur, "
+            "shift and clipping bias. Improves pose accuracy on blurred or "
+            "overexposed frames at ~0.1-0.2 ms per tag; disable for an "
+            "uncalibrated distorting lens."
+        ),
+        category="<Toolbox/> Detection",
+    ).disabledIf(
+        bounded=["tag_family"],
+        check=lambda api: api.getValue("tag_family") != "tag36h11",
+    )
 
     # ==================== Filtering ====================
 
@@ -454,6 +468,7 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
         detectorConfig.maxDetections = int(
             self.getSetting(self.settings.max_detections)
         )
+        detectorConfig.fitTagEdges = bool(self.getSetting(self.settings.fit_tag_edges))
 
         self.apriltagDetector.setConfig(detectorConfig)
 
@@ -512,6 +527,7 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             self.settings.min_border_cells.key,
             self.settings.sharpening.key,
             self.settings.max_detections.key,
+            self.settings.fit_tag_edges.key,
             self.settings.tag_family.key,
         ]:
             self.setDetectorConfig(self.cameraIndex)

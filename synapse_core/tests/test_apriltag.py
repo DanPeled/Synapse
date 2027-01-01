@@ -445,6 +445,7 @@ class TestNapaApriltagDetector(unittest.TestCase):
         self.assertEqual(kwargs["family"], "tag36h11")
         self.assertEqual(kwargs["min_tag_px"], 32)
         self.assertIsNone(kwargs["max_hamming"])
+        self.assertFalse(kwargs["fit_tag_edges"])
 
     def test_setConfig_rebuilds_detector_with_napa_settings(self):
         detector = NapaApriltagDetector()
@@ -458,6 +459,7 @@ class TestNapaApriltagDetector(unittest.TestCase):
                 minBorderCells=10,
                 sharpening=0.5,
                 maxDetections=12,
+                fitTagEdges=True,
             )
         )
 
@@ -469,6 +471,7 @@ class TestNapaApriltagDetector(unittest.TestCase):
         self.assertEqual(kwargs["min_border_cells"], 10)
         self.assertEqual(kwargs["sharpening"], 0.5)
         self.assertEqual(kwargs["max_detections"], 12)
+        self.assertTrue(kwargs["fit_tag_edges"])
 
     def test_setFamily_rebuilds_detector(self):
         detector = NapaApriltagDetector()
@@ -478,6 +481,37 @@ class TestNapaApriltagDetector(unittest.TestCase):
 
         self.assertTrue(oldDetector.closed)
         self.assertEqual(_FakeNapaDetector.instances[-1].kwargs["family"], "tag16h5")
+
+    def test_edge_fit_is_only_enabled_for_tag36h11(self):
+        detector = NapaApriltagDetector(
+            config=AprilTagDetector.Config(fitTagEdges=True)
+        )
+        self.assertTrue(_FakeNapaDetector.instances[-1].kwargs["fit_tag_edges"])
+
+        detector.setFamily("tag16h5")
+        self.assertFalse(_FakeNapaDetector.instances[-1].kwargs["fit_tag_edges"])
+
+    def test_pipeline_fit_tag_edges_setting_controls_detector_and_disabled_state(self):
+        settings = ApriltagPipelineSettings()
+        self.assertNotIn("fit_tag_edges", settings.getDisabledSettings())
+        self.assertTrue(settings.getSetting(settings.fit_tag_edges))
+
+        pipeline = ApriltagPipeline(settings)
+        self.assertTrue(_FakeNapaDetector.instances[-1].kwargs["fit_tag_edges"])
+
+        settings.setSetting(settings.fit_tag_edges, False)
+        pipeline.onSettingChanged(settings.fit_tag_edges, False)
+        self.assertFalse(_FakeNapaDetector.instances[-1].kwargs["fit_tag_edges"])
+
+        settings.setSetting(settings.tag_family, "tag16h5")
+        pipeline.onSettingChanged(settings.tag_family, "tag16h5")
+        self.assertEqual(_FakeNapaDetector.instances[-1].kwargs["family"], "tag16h5")
+        self.assertFalse(_FakeNapaDetector.instances[-1].kwargs["fit_tag_edges"])
+        self.assertIn("fit_tag_edges", settings.getDisabledSettings())
+        settings.setSetting(settings.tag_family, "tag36h11")
+        self.assertNotIn("fit_tag_edges", settings.getDisabledSettings())
+        loaded = ApriltagPipelineSettings({"tag_family": "tag16h5"})
+        self.assertIn("fit_tag_edges", loaded.getDisabledSettings())
 
 
 class TestFilterTagsByIds(unittest.TestCase):
