@@ -636,18 +636,19 @@ class TestRuntimeManager(unittest.TestCase):
         self.handler.pipelineHandler.getPipeline = MagicMock(return_value=pipeline)
         frame = np.zeros((4, 6, 3), dtype=np.uint8)
 
-        self.handler._processAndPublishFrame(0, frame)
+        with patch.object(
+            _RotatedFramePool, "returnLease", autospec=True
+        ) as returnLease:
+            self.handler._processAndPublishFrame(0, frame)
 
         handle.takeLease.assert_not_called()
         kwargs = self.mock_camera_handler.publishFrame.call_args.kwargs
         assert kwargs["lease"] is not None
-        releaseLease = kwargs["releaseLease"]
-        assert callable(releaseLease)
-
-        pool = self.handler._frameFixtureCache[0][4]
-        with patch.object(pool, "returnLease", wraps=pool.returnLease) as returnLease:
-            releaseLease()
-            returnLease.assert_called_once_with(kwargs["lease"])
+        returnLease.assert_not_called()
+        kwargs["releaseLease"]()
+        returnLease.assert_called_once_with(
+            self.handler._frameFixtureCache[0][4], kwargs["lease"]
+        )
 
     def test_untransferred_rotated_fixture_lease_is_returned(self):
         handle = MagicMock()
