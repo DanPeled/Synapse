@@ -286,6 +286,21 @@ class ApriltagPipelineSettings(PipelineSettings):
         bounded=["tag_family"],
         check=lambda api: api.getValue("tag_family") != "tag36h11",
     )
+    camera_gamma = settingField(
+        NumberConstraint(minValue=0.0, maxValue=4.0),
+        default=0.0,
+        description=(
+            "Gamma already applied to the camera's pixels before capture. 0 "
+            "lets NAPA estimate a per-tag correction curve (recommended); set "
+            "it above 1 only for gamma-encoded USB/sRGB cameras, using a value "
+            "measured with napa_vision.estimate_camera_gamma on real footage. "
+            "A wrong value makes corners worse on linear cameras."
+        ),
+        category="<Toolbox/> Detection",
+    ).disabledIf(
+        bounded=["tag_family"],
+        check=lambda api: api.getValue("tag_family") != "tag36h11",
+    )
 
     # ==================== Filtering ====================
 
@@ -469,6 +484,8 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             self.getSetting(self.settings.max_detections)
         )
         detectorConfig.fitTagEdges = bool(self.getSetting(self.settings.fit_tag_edges))
+        gamma = float(self.getSetting(self.settings.camera_gamma))
+        detectorConfig.cameraGamma = None if gamma <= 0.0 else gamma
 
         self.apriltagDetector.setConfig(detectorConfig)
 
@@ -528,6 +545,7 @@ class ApriltagPipeline(Pipeline[ApriltagPipelineSettings, ApriltagResult]):
             self.settings.sharpening.key,
             self.settings.max_detections.key,
             self.settings.fit_tag_edges.key,
+            self.settings.camera_gamma.key,
             self.settings.tag_family.key,
         ]:
             self.setDetectorConfig(self.cameraIndex)

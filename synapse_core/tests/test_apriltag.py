@@ -446,6 +446,7 @@ class TestNapaApriltagDetector(unittest.TestCase):
         self.assertEqual(kwargs["min_tag_px"], 32)
         self.assertIsNone(kwargs["max_hamming"])
         self.assertFalse(kwargs["fit_tag_edges"])
+        self.assertIsNone(kwargs["camera_gamma"])
 
     def test_setConfig_rebuilds_detector_with_napa_settings(self):
         detector = NapaApriltagDetector()
@@ -460,6 +461,7 @@ class TestNapaApriltagDetector(unittest.TestCase):
                 sharpening=0.5,
                 maxDetections=12,
                 fitTagEdges=True,
+                cameraGamma=2.2,
             )
         )
 
@@ -472,6 +474,7 @@ class TestNapaApriltagDetector(unittest.TestCase):
         self.assertEqual(kwargs["sharpening"], 0.5)
         self.assertEqual(kwargs["max_detections"], 12)
         self.assertTrue(kwargs["fit_tag_edges"])
+        self.assertEqual(kwargs["camera_gamma"], 2.2)
 
     def test_setFamily_rebuilds_detector(self):
         detector = NapaApriltagDetector()
@@ -490,6 +493,13 @@ class TestNapaApriltagDetector(unittest.TestCase):
 
         detector.setFamily("tag16h5")
         self.assertFalse(_FakeNapaDetector.instances[-1].kwargs["fit_tag_edges"])
+
+    def test_camera_gamma_is_only_passed_for_tag36h11(self):
+        detector = NapaApriltagDetector(config=AprilTagDetector.Config(cameraGamma=2.2))
+        self.assertEqual(_FakeNapaDetector.instances[-1].kwargs["camera_gamma"], 2.2)
+
+        detector.setFamily("tag16h5")
+        self.assertIsNone(_FakeNapaDetector.instances[-1].kwargs["camera_gamma"])
 
     def test_pipeline_fit_tag_edges_setting_controls_detector_and_disabled_state(self):
         settings = ApriltagPipelineSettings()
@@ -512,6 +522,27 @@ class TestNapaApriltagDetector(unittest.TestCase):
         self.assertNotIn("fit_tag_edges", settings.getDisabledSettings())
         loaded = ApriltagPipelineSettings({"tag_family": "tag16h5"})
         self.assertIn("fit_tag_edges", loaded.getDisabledSettings())
+
+    def test_pipeline_camera_gamma_setting_controls_detector_and_disabled_state(self):
+        settings = ApriltagPipelineSettings()
+        self.assertNotIn("camera_gamma", settings.getDisabledSettings())
+        self.assertEqual(settings.getSetting(settings.camera_gamma), 0.0)
+
+        pipeline = ApriltagPipeline(settings)
+        self.assertIsNone(_FakeNapaDetector.instances[-1].kwargs["camera_gamma"])
+
+        settings.setSetting(settings.camera_gamma, 2.2)
+        pipeline.onSettingChanged(settings.camera_gamma, 2.2)
+        self.assertEqual(_FakeNapaDetector.instances[-1].kwargs["camera_gamma"], 2.2)
+
+        settings.setSetting(settings.tag_family, "tag16h5")
+        pipeline.onSettingChanged(settings.tag_family, "tag16h5")
+        self.assertIsNone(_FakeNapaDetector.instances[-1].kwargs["camera_gamma"])
+        self.assertIn("camera_gamma", settings.getDisabledSettings())
+        settings.setSetting(settings.tag_family, "tag36h11")
+        self.assertNotIn("camera_gamma", settings.getDisabledSettings())
+        loaded = ApriltagPipelineSettings({"tag_family": "tag16h5"})
+        self.assertIn("camera_gamma", loaded.getDisabledSettings())
 
 
 class TestFilterTagsByIds(unittest.TestCase):
